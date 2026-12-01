@@ -201,8 +201,10 @@ export interface Hsv {
     v: number;
 }
 
-export interface GuildColorPaletteEntry extends GuildColorRecord {
+export interface GuildColorPaletteEntry {
+    color: string;
     lab: Lab;
+    guilds: GuildColorRecord[];
 }
 
 export interface GuildColorGroup {
@@ -308,12 +310,16 @@ export function rgbToLab({ r, g, b }: Rgb): Lab {
     };
 }
 
-export function deltaE76(first: Lab, second: Lab): number {
+function deltaE76Squared(first: Lab, second: Lab): number {
     const lightness = first.L - second.L;
     const greenRed = first.a - second.a;
     const blueYellow = first.b - second.b;
 
-    return Math.sqrt(lightness * lightness + greenRed * greenRed + blueYellow * blueYellow);
+    return lightness * lightness + greenRed * greenRed + blueYellow * blueYellow;
+}
+
+export function deltaE76(first: Lab, second: Lab): number {
+    return Math.sqrt(deltaE76Squared(first, second));
 }
 
 function linearToSrgb(channel: number): number {
@@ -451,33 +457,48 @@ export function parseAthenaGuildColors(payload: unknown): ParsedAthenaGuildColor
 }
 
 export function createGuildColorPalette(guilds: GuildColorRecord[]): GuildColorPaletteEntry[] {
-    return guilds.flatMap((guild) => {
+    const byColor = new Map<string, GuildColorPaletteEntry>();
+    for (const guild of guilds) {
         const color = normalizeGuildColorHex(guild.color);
-        const rgb = color ? hexToRgb(color) : null;
-
-        if (!color || !rgb) {
-            return [];
+        if (!color) {
+            continue;
         }
 
-        return [{ ...guild, color, lab: rgbToLab(rgb) }];
-    });
+        const record = { ...guild, color };
+        const group = byColor.get(color);
+        if (group) {
+            group.guilds.push(record);
+        } else {
+            byColor.set(color, { color, lab: rgbToLab(hexToRgb(color)!), guilds: [record] });
+        }
+    }
+
+    const palette = Array.from(byColor.values()).sort((first, second) => first.color.localeCompare(second.color));
+    for (const group of palette) {
+        group.guilds.sort((first, second) => first.name.localeCompare(second.name));
+    }
+    return palette;
 }
 
 function evaluateRgb(rgb: Rgb, palette: ReadonlyArray<{ lab: Lab }>): GuildColorVerdict {
-    const brightness = guildColorBrightness(rgb);
     const targetLab = rgbToLab(rgb);
-    let closestDistance = Number.POSITIVE_INFINITY;
+    let closestSquared = Number.POSITIVE_INFINITY;
     let closestIndex = -1;
 
     for (let index = 0; index < palette.length; index += 1) {
-        const distance = deltaE76(targetLab, palette[index].lab);
+        const distanceSquared = deltaE76Squared(targetLab, palette[index].lab);
 
-        if (distance < closestDistance) {
-            closestDistance = distance;
+        if (distanceSquared < closestSquared) {
+            closestSquared = distanceSquared;
             closestIndex = index;
         }
     }
 
+    return guildColorVerdict(rgb, closestIndex, Math.sqrt(closestSquared));
+}
+
+function guildColorVerdict(rgb: Rgb, closestIndex: number, closestDistance: number): GuildColorVerdict {
+    const brightness = guildColorBrightness(rgb);
     const brightEnough = brightness >= MIN_GUILD_COLOR_BRIGHTNESS;
     const uniqueEnough = !Number.isFinite(closestDistance) || closestDistance >= MIN_GUILD_COLOR_DELTA_E;
 
@@ -509,39 +530,20 @@ export function analyzeGuildColor(hex: string, palette: GuildColorPaletteEntry[]
     }
 
     const targetLab = rgbToLab(rgb);
-    const grouped = new Map<string, GuildColorGroup>();
-
-    for (const guild of palette) {
-        const distance = deltaE76(targetLab, guild.lab);
-        const existing = grouped.get(guild.color);
-        const guildRecord: GuildColorRecord = {
-            name: guild.name,
-            prefix: guild.prefix,
-            color: guild.color,
-            stats: guild.stats,
-        };
-
-        if (existing) {
-            existing.guilds.push(guildRecord);
-        } else {
-            grouped.set(guild.color, {
-                color: guild.color,
-                distance,
-                guilds: [guildRecord],
-            });
+    let closestDistance = Number.POSITIVE_INFINITY;
+    let closestIndex = -1;
+    const groups = palette.map(({ color, lab, guilds }, index) => {
+        const distance = deltaE76(targetLab, lab);
+        if (distance < closestDistance) {
+            closestDistance = distance;
+            closestIndex = index;
         }
-    }
-
-    const groups = Array.from(grouped.values())
-        .map((group) => ({
-            ...group,
-            guilds: group.guilds.sort((first, second) => first.name.localeCompare(second.name)),
-        }))
-        .sort((first, second) => first.distance - second.distance || first.color.localeCompare(second.color));
-    const verdict = evaluateRgb(rgb, palette);
+        return { color, distance, guilds };
+    });
+    groups.sort((first, second) => first.distance - second.distance || first.color.localeCompare(second.color));
 
     return {
-        ...verdict,
+        ...guildColorVerdict(rgb, closestIndex, closestDistance),
         groups,
         conflictingGroups: groups.filter((group) => group.distance < MIN_GUILD_COLOR_DELTA_E),
     };
@@ -549,7 +551,7 @@ export function analyzeGuildColor(hex: string, palette: GuildColorPaletteEntry[]
 
 export function findDirectionalColorSuggestions(
     hex: string,
-    palette: GuildColorPaletteEntry[],
+    palette: ReadonlyArray<{ lab: Lab }>,
 ): DirectionalColorSuggestion[] {
     const rgb = hexToRgb(hex);
 
