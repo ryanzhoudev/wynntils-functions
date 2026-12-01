@@ -296,6 +296,8 @@ test("updates the verdict while dragging the inline color picker", async ({ page
 
     const bounds = await plane.boundingBox();
     expect(bounds).not.toBeNull();
+    await plane.click({ button: "right" });
+    await expect(input).toHaveValue("#FFFFFF");
     await page.mouse.move(bounds!.x + 4, bounds!.y + 4);
     await page.mouse.down();
     await page.mouse.move(bounds!.x + bounds!.width * 0.72, bounds!.y + bounds!.height * 0.28, {
@@ -540,6 +542,15 @@ test("maps allowed and guild-claimed regions across Lab lightness slices", async
 
     const sliderBounds = await lightness.boundingBox();
     expect(sliderBounds).not.toBeNull();
+    await page.mouse.move(sliderBounds!.x + sliderBounds!.width / 2, sliderBounds!.y + sliderBounds!.height / 2);
+    await page.mouse.down({ button: "right" });
+    await page.mouse.move(sliderBounds!.x, sliderBounds!.y - 20);
+    await page.mouse.up({ button: "right" });
+    await lightness.fill("54");
+    await expect(page.getByRole("img", { name: "Guild color claims at Lab lightness 54" })).toHaveAttribute(
+        "width",
+        String(fullResolution),
+    );
     await page.evaluate(() => {
         const canvas = document.querySelector("canvas");
         const previewLabels: string[] = [];
@@ -582,6 +593,32 @@ test("maps allowed and guild-claimed regions across Lab lightness slices", async
     await expect(canvas).toHaveAttribute("width", String(GUILD_COLOR_MAP_PREVIEW_RESOLUTION));
     await page.mouse.up();
     await expect(canvas).toHaveAttribute("width", String(fullResolution));
+});
+
+test("retries a failed map worker with the current lightness", async ({ page }) => {
+    await page.addInitScript(() => {
+        const postMessage = Worker.prototype.postMessage;
+        const renderWorkers = new Set<Worker>();
+        Worker.prototype.postMessage = function (...args) {
+            if (args[0]?.type === "render") {
+                renderWorkers.add(this);
+                if (renderWorkers.size === 1) {
+                    this.dispatchEvent(new ErrorEvent("error", { message: "Simulated map worker failure" }));
+                    return;
+                }
+            }
+            return Reflect.apply(postMessage, this, args);
+        };
+    });
+
+    await page.goto("/guild-color/map");
+    await expect(page.getByText("Simulated map worker failure")).toBeVisible();
+    await page.getByRole("slider", { name: "Lightness view" }).fill("42");
+    await page.getByRole("button", { name: "Retry map" }).click();
+
+    await expect(page.getByTestId("map-status")).toContainText("Showing L* 42", { timeout: 15_000 });
+    await expect(page.getByTestId("map-coverage")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Retry map" })).toHaveCount(0);
 });
 
 test("agrees on the hex verdict between the picker and map when filtering guilds", async ({ page }) => {
