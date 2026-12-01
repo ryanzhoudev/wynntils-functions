@@ -34,12 +34,12 @@ const DIAGNOSTIC_SEVERITY_WARNING = 2;
 export function buildDiagnostics(document: BrowserTextDocument, catalog: FunctionsCatalog): LspDiagnostic[] {
     const diagnostics: LspDiagnostic[] = [];
     const documentText = document.getText();
-    const { declarations, comments, rawStrings } = parseTemplateSource(documentText);
+    const { declarations, comments, rawStrings, literalProse } = parseTemplateSource(documentText);
     const uncommented = maskSourceRanges(documentText, comments);
 
     const declaredVariables = collectVariableDeclarations(declarations, documentText, document, diagnostics);
     reportUndefinedPlaceholders(uncommented, document, diagnostics, declaredVariables);
-    reportFunctionIssues(uncommented, document, diagnostics, catalog);
+    reportFunctionIssues(maskSourceRanges(uncommented, literalProse), document, diagnostics, catalog);
     reportTemplateSyntaxIssues(maskSourceRanges(uncommented, rawStrings), document, diagnostics);
 
     return diagnostics;

@@ -26,7 +26,7 @@ function computeLineOffsets(text: string) {
     const lineOffsets = [0];
 
     for (let index = 0; index < text.length; index++) {
-        if (text.charCodeAt(index) === 10) {
+        if (text[index] === "\n" || (text[index] === "\r" && text[index + 1] !== "\n")) {
             lineOffsets.push(index + 1);
         }
     }

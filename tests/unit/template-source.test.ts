@@ -66,4 +66,50 @@ describe("compiler and editor variable syntax", () => {
         const source = 'let a = @{b} @{b}; let b = @{c}; let c = "x"; @{a}';
         expect(compileSupersetToWynntils(source)).toEqual({ code: '"x" "x"', errors: [] });
     });
+
+    it("keeps template expressions and declarations after measurement marks", () => {
+        const source = 'Size: 12" {concat(r"hello"; "world")}\nlet n = 2;\n@{n}';
+        expect(compileSupersetToWynntils(source)).toEqual({
+            code: 'Size: 12" {concat("hello"; "world")}2',
+            errors: [],
+        });
+        expect(diagnostics('Size: 12"\nlet n = 2;\n@{n}')).toEqual([]);
+    });
+
+    it("preserves prose URLs and diagnoses expressions after literal punctuation", () => {
+        const prose = 'Size: 12" Visit https://wynntils.com/maps//today: ';
+        const source = prose + '{from_hex("abc")} {unknown}// @{ignored}';
+        expect(compileSupersetToWynntils(source)).toEqual({
+            code: prose + '{from_hex("abc")} {unknown}',
+            errors: [],
+        });
+        expect(diagnostics(source)).toEqual([
+            expect.objectContaining({
+                message: "Unknown function 'unknown'",
+                range: expect.objectContaining({ start: { line: 0, character: source.indexOf("unknown") } }),
+            }),
+        ]);
+    });
+
+    it("keeps quoted prose literal while processing its embedded expressions", () => {
+        const source = '"let n = 3; // literal {from_hex(r"abc")}" // @{ignored}';
+        expect(compileSupersetToWynntils(source)).toEqual({
+            code: '"let n = 3; // literal {from_hex("abc")}"',
+            errors: [],
+        });
+        expect(diagnostics(source)).toEqual([]);
+    });
+
+    it("keeps ordinary string arguments in bare calls", () => {
+        const source = 'from_hex (r"abc") from_hex("{literal} // text")';
+        expect(diagnostics(source)).toEqual([]);
+        expect(compileSupersetToWynntils(source).code).toBe('from_hex ("abc") from_hex("{literal} // text")');
+    });
+
+    it("locates errors after lone carriage returns and CRLF", () => {
+        const source = '// comment\rSize: 12"\r\n@{missing}';
+        const position = { line: 2, character: 0 };
+        expect(compileSupersetToWynntils(source).errors[0]).toMatchObject({ position });
+        expect(diagnostics(source)[0].range.start).toEqual(position);
+    });
 });
