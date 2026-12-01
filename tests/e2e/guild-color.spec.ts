@@ -591,9 +591,43 @@ test("maps allowed and guild-claimed regions across Lab lightness slices", async
     expect(new Set(previewLabels).size).toBeGreaterThan(1);
     await expect(canvas).toHaveAttribute("aria-label", `Guild color claims at Lab lightness ${draggedLightness}`);
     await expect(canvas).toHaveAttribute("width", String(GUILD_COLOR_MAP_PREVIEW_RESOLUTION));
+    await page.mouse.move(sliderBounds!.x + sliderBounds!.width * 0.35, sliderBounds!.y - 30);
     await page.mouse.up();
     await expect(canvas).toHaveAttribute("width", String(fullResolution));
 });
+
+for (const endEvent of ["pointerup", "pointercancel", "blur"] as const) {
+    test(`restores full map resolution after ${endEvent} outside the lightness slider`, async ({ page }) => {
+        await page.goto("/guild-color/map");
+        const canvas = page.locator("canvas");
+        const slider = page.getByRole("slider", { name: "Lightness view" });
+        await expect(page.getByTestId("map-status")).toContainText("Showing L*");
+        const { width, dpr } = await canvas.evaluate((element) => ({
+            width: element.getBoundingClientRect().width,
+            dpr: window.devicePixelRatio,
+        }));
+        const fullResolution = String(guildColorMapFullResolution(width, dpr));
+        await expect(canvas).toHaveAttribute("width", fullResolution);
+
+        // Model an uncaptured gesture so the final event reaches the page outside the input.
+        const pointer = { pointerId: 7, pointerType: "mouse", isPrimary: true };
+        await slider.dispatchEvent("pointerdown", { ...pointer, button: 0, buttons: 1 });
+        await expect(canvas).toHaveAttribute("width", String(GUILD_COLOR_MAP_PREVIEW_RESOLUTION));
+
+        const outside = page.locator("body");
+        await outside.dispatchEvent("pointerup", { ...pointer, pointerId: pointer.pointerId + 1 });
+        await slider.fill("61");
+        const changedSlice = page.getByRole("img", { name: "Guild color claims at Lab lightness 61" });
+        await expect(changedSlice).toHaveAttribute("width", String(GUILD_COLOR_MAP_PREVIEW_RESOLUTION));
+
+        if (endEvent === "blur") {
+            await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+        } else {
+            await outside.dispatchEvent(endEvent, pointer);
+        }
+        await expect(changedSlice).toHaveAttribute("width", fullResolution);
+    });
+}
 
 test("retries a failed map worker with the current lightness", async ({ page }) => {
     await page.addInitScript(() => {

@@ -40,6 +40,7 @@ import Link from "next/link";
 import {
     type FormEvent,
     type PointerEvent as ReactPointerEvent,
+    useCallback,
     useEffect,
     useMemo,
     useRef,
@@ -219,6 +220,23 @@ export default function GuildColorMap({ initialColor, initialIgnoreLowActivity }
         renderedMap && renderedMap.statistics.inGamut > 0
             ? (renderedMap.statistics.allowed / renderedMap.statistics.inGamut) * 100
             : null;
+
+    const stopAdjustingLightness = useCallback(({ pointerId }: { pointerId: number }) => {
+        setLightnessPointerId((activeId) => (activeId === pointerId ? null : activeId));
+    }, []);
+
+    useEffect(() => {
+        // WebKit's native thumb drag can stop moving if the input takes pointer capture.
+        const resetLightnessPointer = () => setLightnessPointerId(null);
+        window.addEventListener("pointerup", stopAdjustingLightness, true);
+        window.addEventListener("pointercancel", stopAdjustingLightness, true);
+        window.addEventListener("blur", resetLightnessPointer);
+        return () => {
+            window.removeEventListener("pointerup", stopAdjustingLightness, true);
+            window.removeEventListener("pointercancel", stopAdjustingLightness, true);
+            window.removeEventListener("blur", resetLightnessPointer);
+        };
+    }, [stopAdjustingLightness]);
 
     useEffect(() => {
         const mapContainer = mapContainerRef.current;
@@ -503,11 +521,6 @@ export default function GuildColorMap({ initialColor, initialIgnoreLowActivity }
         replaceTargetQuery(null);
     }
 
-    function stopAdjustingLightness(event: ReactPointerEvent<HTMLInputElement>) {
-        const { pointerId } = event;
-        setLightnessPointerId((activeId) => (activeId === pointerId ? null : activeId));
-    }
-
     function retryRender() {
         setRenderError(null);
         setRenderedMap(null);
@@ -628,8 +641,6 @@ export default function GuildColorMap({ initialColor, initialIgnoreLowActivity }
                                         setLightnessPointerId((activeId) => activeId ?? pointerId);
                                     }
                                 }}
-                                onPointerUp={stopAdjustingLightness}
-                                onPointerCancel={stopAdjustingLightness}
                                 onLostPointerCapture={stopAdjustingLightness}
                                 className="h-2 w-full cursor-pointer accent-primary"
                             />
