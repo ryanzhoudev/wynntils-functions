@@ -133,13 +133,14 @@ export function getRefreshRateLimitStatus(now = Date.now()) {
 
 export function reserveRefreshAttempt(now = Date.now()) {
     const attempts = activeRefreshAttempts(now);
+    const allowed = attempts.length < REFRESH_RATE_LIMIT_MAX_ATTEMPTS;
 
-    if (attempts.length < REFRESH_RATE_LIMIT_MAX_ATTEMPTS) {
+    if (allowed) {
         attempts.push(now);
         writeRefreshAttempts(attempts);
     }
 
-    return statusForAttempts(attempts);
+    return { allowed, status: statusForAttempts(attempts) };
 }
 
 export function isCatalogCacheFresh(cached: CachedCatalog, now = Date.now()) {

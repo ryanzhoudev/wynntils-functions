@@ -12,7 +12,7 @@ export default defineConfig({
             provider: "v8",
             reporter: ["text", "html", "lcov", "json"],
             reportsDirectory: "coverage",
-            include: ["lib/**/*.ts"],
+            include: ["lib/**/*.ts", "app/api/**/route.ts", "components/**/*.{ts,tsx}"],
             exclude: ["lib/prisma.ts", "lib/ide/browser-lsp/worker.ts"],
         },
     },
