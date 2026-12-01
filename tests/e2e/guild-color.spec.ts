@@ -680,6 +680,7 @@ test("selects clicked and dragged perceptual map colors in the jump field and ma
         canvasBounds!.y + canvasBounds!.height * 0.5,
     );
     await expect(page.getByTestId("map-hover-tooltip")).toBeVisible();
+    const destinationColor = await page.getByTestId("map-hover-tooltip").locator("code").innerText();
     await expect(jumpInput).toHaveValue(selectedColor);
     await expect(pointHex).toHaveText(selectedColor);
 
@@ -688,7 +689,9 @@ test("selects clicked and dragged perceptual map colors in the jump field and ma
     await page.mouse.move(canvasBounds!.x + canvasBounds!.width * 0.58, canvasBounds!.y + canvasBounds!.height * 0.5, {
         steps: 4,
     });
-    await expect(jumpInput).not.toHaveValue(selectedColor);
+    // Wait for the destination event, since WebKit may still be processing intermediate drag events.
+    await expect(jumpInput).toHaveValue(destinationColor);
+    expect(destinationColor).not.toBe(selectedColor);
 
     const draggedColor = await jumpInput.inputValue();
 
