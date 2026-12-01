@@ -156,7 +156,7 @@ export function lex(sourceText: string): Token[] {
             index += 2;
             let placeholderName = "";
 
-            while (index < length && sourceText[index] !== "}") {
+            while (index < length && identifierBodyExpression.test(sourceText[index])) {
                 placeholderName += sourceText[index];
                 index++;
             }

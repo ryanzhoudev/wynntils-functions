@@ -136,7 +136,7 @@ function inferFunctionCallReturnType(
         return undefined;
     }
 
-    if (normalizeArgumentType(functionCall.name) !== "if") {
+    if (normalizeArgumentType(metadata.canonicalName) !== "if") {
         context.callReturnTypes.set(functionCall.startOffset, metadata.returnType);
         return metadata.returnType;
     }

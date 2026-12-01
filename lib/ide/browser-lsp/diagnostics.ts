@@ -396,7 +396,7 @@ function reportTemplateSyntaxIssues(documentText: string, document: BrowserTextD
                         index,
                         Math.min(10, documentText.length - index),
                         DIAGNOSTIC_SEVERITY_ERROR,
-                        "Hex color codes must use &#AARRGGBB",
+                        "Hex color codes must use &#RRGGBBAA",
                     ),
                 );
                 continue;

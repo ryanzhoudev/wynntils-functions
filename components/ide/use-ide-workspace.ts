@@ -1,6 +1,6 @@
 "use client";
 
-import { type ChangeEvent, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { loadWorkspaceFromStorage, saveWorkspaceToStorage } from "@/lib/ide/storage";
 import type { IdeFile, IdeWorkspace } from "@/lib/ide/types";
 import { createIdeFile, sanitizeIdeFileName } from "@/lib/ide/workspace";
@@ -16,15 +16,32 @@ export function useIdeWorkspace(onBeforeDelete: (file: IdeFile) => void) {
         typeof window === "undefined" ? INITIAL_WORKSPACE : loadWorkspaceFromStorage(),
     );
     const workspace = useSyncExternalStore(subscribe, () => localWorkspace, getServerWorkspace);
+    const pendingSave = useRef<IdeWorkspace | null>(null);
     const activeFile = useMemo(
         () => workspace.files.find((file) => file.id === workspace.activeFileId) ?? workspace.files[0] ?? null,
         [workspace.activeFileId, workspace.files],
     );
 
+    const flushSave = useCallback(() => {
+        if (pendingSave.current) {
+            saveWorkspaceToStorage(pendingSave.current);
+            pendingSave.current = null;
+        }
+    }, []);
+
     useEffect(() => {
-        const timeout = window.setTimeout(() => saveWorkspaceToStorage(localWorkspace), WORKSPACE_SAVE_DEBOUNCE_MS);
+        pendingSave.current = localWorkspace;
+        const timeout = window.setTimeout(flushSave, WORKSPACE_SAVE_DEBOUNCE_MS);
         return () => window.clearTimeout(timeout);
-    }, [localWorkspace]);
+    }, [localWorkspace, flushSave]);
+
+    useEffect(() => {
+        window.addEventListener("pagehide", flushSave);
+        return () => {
+            window.removeEventListener("pagehide", flushSave);
+            flushSave();
+        };
+    }, [flushSave]);
 
     function addFile(name: string, content: string) {
         const nextFile = createIdeFile(sanitizeIdeFileName(name), content);
