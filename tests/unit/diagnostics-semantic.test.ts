@@ -46,6 +46,30 @@ describe("generic diagnostics", () => {
         expect(messages).toContain("Unknown escape sequence '\\q'");
         expect(messages).toContain("Hex color codes must use &#AARRGGBB");
     });
+
+    describe("optional argument groups", () => {
+        const catalog = testCatalog([
+            testFunction("label", "String", [
+                { name: "text", type: "String" },
+                { name: "width", type: "Integer", required: false },
+                { name: "height", type: "Integer", required: false },
+                { name: "extras", type: "List" },
+            ]),
+        ]);
+
+        it.each(['{label("x")}', '{label("x"; 2; 3)}'])("accepts the full group or none in %s", (source) => {
+            expect(diagnostics(source, catalog)).toEqual([]);
+        });
+
+        it.each([
+            ['{label("x"; 2)}', "argument 3 'height'"],
+            ['{label("x"; ; 3)}', "argument 2 'width'"],
+        ])("reports the missing optional argument in %s", (source, missing) => {
+            expect(diagnostics(source, catalog)).toEqual([
+                expect.objectContaining({ message: expect.stringContaining(`missing optional ${missing}`) }),
+            ]);
+        });
+    });
 });
 
 describe("semantic registry", () => {

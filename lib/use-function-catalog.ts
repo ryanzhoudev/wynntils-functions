@@ -27,7 +27,7 @@ function toErrorMessage(error: unknown) {
 }
 
 export function useFunctionCatalog() {
-    const inFlightRequestRef = useRef<Promise<boolean> | null>(null);
+    const inFlightRequestRef = useRef<{ promise: Promise<boolean>; signal?: AbortSignal } | null>(null);
     const [data, setData] = useState<FunctionCatalogResponse | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [isLoading, setIsLoading] = useState(true);
@@ -40,10 +40,10 @@ export function useFunctionCatalog() {
         let didSucceed = false;
 
         if (force) {
-            const rateLimitStatus = reserveRefreshAttempt();
-            setRefreshRateLimit(rateLimitStatus);
+            const { allowed, status } = reserveRefreshAttempt();
+            setRefreshRateLimit(status);
 
-            if (rateLimitStatus.isLimited) {
+            if (!allowed) {
                 setError("Refresh rate limit reached (5 refreshes per 15 minutes).");
                 return false;
             }
@@ -81,6 +81,9 @@ export function useFunctionCatalog() {
             }
 
             const payload = (await response.json()) as unknown;
+            if (signal?.aborted) {
+                return false;
+            }
 
             if (!isFunctionCatalogResponse(payload)) {
                 throw new Error("Invalid function catalog payload received from server");
@@ -104,9 +107,11 @@ export function useFunctionCatalog() {
                 setError(toErrorMessage(fetchError));
             }
         } finally {
-            setIsLoading(false);
-            setIsRefreshing(false);
-            setRefreshRateLimit(getRefreshRateLimitStatus());
+            if (!signal?.aborted) {
+                setIsLoading(false);
+                setIsRefreshing(false);
+                setRefreshRateLimit(getRefreshRateLimitStatus());
+            }
         }
 
         return didSucceed;
@@ -114,16 +119,21 @@ export function useFunctionCatalog() {
 
     const fetchCatalog = useCallback(
         (options: FetchCatalogOptions = {}) => {
-            if (inFlightRequestRef.current) {
-                return inFlightRequestRef.current;
+            if (options.signal?.aborted) {
+                return Promise.resolve(false);
+            }
+
+            const pending = inFlightRequestRef.current;
+            if (pending && !pending.signal?.aborted) {
+                return pending.promise;
             }
 
             const request = runCatalogFetch(options).finally(() => {
-                if (inFlightRequestRef.current === request) {
+                if (inFlightRequestRef.current?.promise === request) {
                     inFlightRequestRef.current = null;
                 }
             });
-            inFlightRequestRef.current = request;
+            inFlightRequestRef.current = { promise: request, signal: options.signal };
             return request;
         },
         [runCatalogFetch],
