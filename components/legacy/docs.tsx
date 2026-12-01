@@ -2,7 +2,7 @@
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/legacy/card";
 import { Badge } from "@/components/ui/badge";
-import { hasSemanticArgumentValidation } from "@/lib/ide/browser-lsp/semantic-validation";
+import { hasSemanticArgumentValidation } from "@/lib/semantic-validation-metadata";
 import { SEARCH_SCOPE_OPTIONS } from "@/lib/search";
 import { useCatalogSearch } from "@/lib/use-catalog-search";
 import { useFunctionCatalog } from "@/lib/use-function-catalog";

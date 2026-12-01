@@ -11,7 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { SEARCH_SCOPE_OPTIONS } from "@/lib/search";
 import { useCatalogSearch } from "@/lib/use-catalog-search";
 import { formatDateTime } from "@/lib/date-time";
-import { hasSemanticArgumentValidation } from "@/lib/ide/browser-lsp/semantic-validation";
+import { hasSemanticArgumentValidation } from "@/lib/semantic-validation-metadata";
 import { FunctionArgument, FunctionEntry } from "@/lib/types";
 import { useFunctionCatalog } from "@/lib/use-function-catalog";
 import { cn } from "@/lib/utils";
