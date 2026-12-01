@@ -73,15 +73,15 @@
     40%,
     80%,
     100% {
-        border-color: var(--input);
-        background-color: var(--background);
+        border-color: transparent;
+        background-color: transparent;
         box-shadow: 0 0 0 0 transparent;
     }
 
     20%,
     60% {
         border-color: var(--primary);
-        background-color: color-mix(in oklch, var(--primary) 14%, var(--background));
+        background-color: color-mix(in oklch, var(--primary) 14%, transparent);
         box-shadow: 0 0 0 3px color-mix(in oklch, var(--primary) 35%, transparent);
     }
 }

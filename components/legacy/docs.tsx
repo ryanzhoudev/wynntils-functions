@@ -113,9 +113,10 @@ export default function LegacyDocs() {
                                                 <Badge variant="outline">IDE validation</Badge>
                                             ) : null}{" "}
                                             (<code>{argument.type}</code>,{" "}
-                                            {argument.required
-                                                ? "required"
-                                                : `optional${argument.defaultValue ? `, default: ${argument.defaultValue}` : ""}`}
+                                            {argument.required ? "required" : "optional"}
+                                            {!argument.required && argument.defaultValue && argument.defaultValue !== "null"
+                                                ? `, default: ${argument.defaultValue}`
+                                                : ""}
                                             ){argument.description ? ` -- ${argument.description}` : ""}
                                         </div>
                                     ))}

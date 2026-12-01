@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { mockCatalog, readCatalogArtifact } from "./fixtures";
+import { testCatalog, testFunction } from "../fixtures/catalog";
 
 test.beforeEach(async ({ page }) => {
     await page.addInitScript(() => window.localStorage.clear());
@@ -8,6 +9,7 @@ test.beforeEach(async ({ page }) => {
 
 test("redesigned docs search and registry-driven badges", async ({ page }) => {
     await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Search", level: 2 })).toBeVisible();
     const search = page.getByPlaceholder("Find function, alias, type...");
     await search.fill("accessory_durability");
 
@@ -33,6 +35,17 @@ test("classic docs use the same semantic registry", async ({ page }) => {
     const card = page.getByText(/accessory_durability\(accessory\)/).locator("xpath=ancestor::div[contains(@class,'bg-zinc-800')]");
     await expect(card).toContainText("IDE validation");
     await expect(card).toContainText("String, required");
+});
+
+test("classic docs show real optional defaults and omit the null sentinel", async ({ page }) => {
+    const catalog = testCatalog([testFunction("sample", "Number", [
+        { name: "one", type: "Integer", required: false, defaultValue: "null" },
+        { name: "two", type: "Integer", required: false, defaultValue: "0" },
+    ])]);
+    await mockCatalog(page, catalog);
+    await page.goto("/old");
+    await expect(page.getByText(/optional, default: 0/)).toBeVisible();
+    await expect(page.getByText(/default: null/)).toHaveCount(0);
 });
 
 test("refresh replaces and persists the catalog snapshot", async ({ page }) => {
