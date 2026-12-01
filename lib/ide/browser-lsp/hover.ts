@@ -1,5 +1,6 @@
 import { formatSignature, FunctionMetadata, FunctionsCatalog } from "@/lib/ide/browser-lsp/catalog";
-import { parse } from "@/lib/ide/browser-lsp/parser";
+import { hasDefaultValue } from "@/lib/ide/browser-lsp/function-arguments";
+import { type FormatSuffix, parse } from "@/lib/ide/browser-lsp/parser";
 import { BrowserTextDocument } from "@/lib/ide/browser-lsp/text-document";
 import { LspHover, LspPosition } from "@/lib/ide/types";
 
@@ -12,7 +13,14 @@ export function createHoverForPosition(
 ): LspHover | null {
     const documentText = document.getText();
     const offset = document.offsetAt(position);
-    const identifier = extractIdentifierAtOffset(documentText, offset);
+    const formattedCall = findFormattedCallAtOffset(documentText, offset);
+    const suffix = formattedCall?.formatSuffix;
+    const onSuffix = suffix && offset >= suffix.startOffset;
+    if (onSuffix && !suffix.isValid) {
+        return null;
+    }
+
+    const identifier = formattedCall?.name ?? extractIdentifierAtOffset(documentText, offset);
 
     if (!identifier) {
         return null;
@@ -29,9 +37,12 @@ export function createHoverForPosition(
     const argumentsSection = formatArgumentsSection(metadata);
     const aliasSection =
         metadata.aliases.length > 0 ? `\n\n**Aliases:** ${metadata.aliases.join(", ")}` : "\n\n**Aliases:** none";
-    const formatSection = formatSuffixSection(documentText, offset);
+    const formatSection = suffix?.isValid ? formatSuffixSection(suffix) : "";
 
     return {
+        range: onSuffix
+            ? { start: document.positionAt(suffix.startOffset), end: document.positionAt(suffix.endOffset) }
+            : undefined,
         contents: {
             kind: "markdown",
             value: `**${metadata.canonicalName}**${signature} -> \`${metadata.returnType}\`${descriptionSection}${argumentsSection}${aliasSection}${formatSection}`,
@@ -74,9 +85,7 @@ function formatArgumentsSection(metadata: FunctionMetadata) {
 
     const lines = metadata.arguments.map((argument) => {
         const requirement = argument.required ? "required" : "optional";
-        const hasDefault =
-            argument.defaultValue !== undefined && argument.defaultValue !== null && String(argument.defaultValue).length > 0;
-        const defaultValue = hasDefault ? ` = ${argument.defaultValue}` : "";
+        const defaultValue = hasDefaultValue(argument) ? ` = ${argument.defaultValue}` : "";
 
         return `- \`${argument.name}\` (${argument.type}, ${requirement})${defaultValue}`;
     });
@@ -84,16 +93,20 @@ function formatArgumentsSection(metadata: FunctionMetadata) {
     return `\n\n**Arguments:**\n${lines.join("\n")}`;
 }
 
-function formatSuffixSection(documentText: string, offset: number) {
-    const functionCall = parse(documentText).calls.find((call) => {
-        return call.formatSuffix && offset >= call.formatSuffix.startOffset && offset <= call.formatSuffix.endOffset;
-    });
-
-    if (!functionCall?.formatSuffix?.isValid) {
-        return "";
+function findFormattedCallAtOffset(text: string, offset: number) {
+    if (!text.includes(":")) {
+        return undefined;
     }
 
-    const suffix = functionCall.formatSuffix;
+    return parse(text).calls.find(
+        ({ name, startOffset, formatSuffix }) =>
+            formatSuffix &&
+            ((offset >= startOffset && offset < startOffset + name.length) ||
+                (offset >= formatSuffix.startOffset && offset < formatSuffix.endOffset)),
+    );
+}
+
+function formatSuffixSection(suffix: FormatSuffix) {
     const formatLabel = suffix.formatted ? "formatted number output" : "plain number output";
     const decimalsLabel = suffix.decimals === undefined ? "default decimals" : `${suffix.decimals} decimal places`;
 
