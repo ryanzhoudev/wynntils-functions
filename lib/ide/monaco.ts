@@ -142,66 +142,75 @@ function resolveRange(
     return fromLspRange(textEdit.range);
 }
 
-function isEscapedCompletionContext(documentText: string, wordStartOffset: number) {
-    return wordStartOffset > 0 && documentText[wordStartOffset - 1] === "\\";
-}
+function isWynntilsExpressionCompletionContext(prefix: string) {
+    const declarationHeader = /(?<!\S)let\s+[A-Za-z_]\w*\s*=/y;
+    let braceDepth = 0;
+    let inInitializer = false;
+    let initializerDepth = 0;
 
-function isPlaceholderCompletionContext(documentText: string, wordStartOffset: number) {
-    const marker = documentText.slice(Math.max(0, wordStartOffset - 2), wordStartOffset);
-
-    return marker === "@{" || marker === "${";
-}
-
-function isFormatSuffixCompletionContext(documentText: string, wordStartOffset: number) {
-    const expressionStart = documentText.lastIndexOf("{", wordStartOffset);
-    const expressionEnd = documentText.lastIndexOf("}", wordStartOffset);
-
-    if (expressionStart < 0 || expressionStart < expressionEnd) {
-        return false;
-    }
-
-    const expressionPrefix = documentText.slice(expressionStart + 1, wordStartOffset);
-    const colonIndex = expressionPrefix.lastIndexOf(":");
-
-    if (colonIndex < 0) {
-        return false;
-    }
-
-    return /^[A-Za-z0-9]*$/.test(expressionPrefix.slice(colonIndex + 1));
-}
-
-function isWynntilsExpressionCompletionContext(documentText: string, wordStartOffset: number) {
-    const expressionStart = documentText.lastIndexOf("{", wordStartOffset);
-    const expressionEnd = documentText.lastIndexOf("}", wordStartOffset);
-
-    if (expressionStart < 0 || expressionStart < expressionEnd) {
-        return false;
-    }
-
-    return !isInsideString(documentText.slice(expressionStart + 1, wordStartOffset));
-}
-
-function isInsideString(text: string) {
-    let isInString = false;
-    let isEscaped = false;
-
-    for (const character of text) {
-        if (isEscaped) {
-            isEscaped = false;
-            continue;
-        }
+    for (let index = 0; index < prefix.length; index++) {
+        const character = prefix[index];
 
         if (character === "\\") {
-            isEscaped = true;
+            index++;
+            if (index === prefix.length) {
+                return false;
+            }
             continue;
         }
 
-        if (character === "\"") {
-            isInString = !isInString;
+        if (prefix.startsWith("//", index)) {
+            index = prefix.indexOf("\n", index + 2);
+            if (index === -1) {
+                return false;
+            }
+            continue;
+        }
+
+        if ((character === "@" || character === "$") && prefix[index + 1] === "{") {
+            index = prefix.indexOf("}", index + 2);
+            if (index === -1) {
+                return false;
+            }
+            continue;
+        }
+
+        if ((character === '"' && (braceDepth > 0 || inInitializer)) || (character === "'" && inInitializer)) {
+            const isRawString =
+                character === '"' && /[rR]/.test(prefix[index - 1] ?? "") && !/\w/.test(prefix[index - 2] ?? "");
+            for (index++; index < prefix.length && prefix[index] !== character; index++) {
+                if (!isRawString && prefix[index] === "\\") {
+                    index++;
+                }
+            }
+            if (index >= prefix.length) {
+                return false;
+            }
+            continue;
+        }
+
+        if (character === "{") {
+            braceDepth++;
+        } else if (character === "}") {
+            braceDepth = Math.max(0, braceDepth - 1);
+        } else if (inInitializer) {
+            if (character === "(" || character === "[") {
+                initializerDepth++;
+            } else if (character === ")" || character === "]") {
+                initializerDepth = Math.max(0, initializerDepth - 1);
+            } else if (character === ";" && initializerDepth === 0 && braceDepth === 0) {
+                inInitializer = false;
+            }
+        } else if (braceDepth === 0 && character === "l") {
+            declarationHeader.lastIndex = index;
+            if (declarationHeader.test(prefix)) {
+                inInitializer = true;
+                index = declarationHeader.lastIndex - 1;
+            }
         }
     }
 
-    return isInString;
+    return (braceDepth > 0 || inInitializer) && !/:[A-Za-z0-9]*$/.test(prefix);
 }
 
 function resolveDocumentation(item: LspCompletionItem): string | undefined {
@@ -330,12 +339,7 @@ export function registerWynntilsProviders(monaco: MonacoApi, lspClient: Wynntils
                 column: currentWord.startColumn,
             });
 
-            if (
-                isEscapedCompletionContext(documentText, wordStartOffset) ||
-                isPlaceholderCompletionContext(documentText, wordStartOffset) ||
-                isFormatSuffixCompletionContext(documentText, wordStartOffset) ||
-                !isWynntilsExpressionCompletionContext(documentText, wordStartOffset)
-            ) {
+            if (!isWynntilsExpressionCompletionContext(documentText.slice(0, wordStartOffset))) {
                 return { suggestions: [] };
             }
 
