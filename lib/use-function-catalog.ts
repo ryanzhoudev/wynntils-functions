@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
     FUNCTION_CATALOG_REFRESH_ATTEMPTS_KEY,
-    type RefreshRateLimitStatus,
+    INITIAL_REFRESH_RATE_LIMIT,
     getRefreshRateLimitStatus,
     isCatalogCacheFresh,
     readCachedCatalog,
@@ -34,7 +34,7 @@ export function useFunctionCatalog() {
     const [isRefreshing, setIsRefreshing] = useState(false);
     const [cacheSavedAt, setCacheSavedAt] = useState<number | null>(null);
     const [isUsingStaleData, setIsUsingStaleData] = useState(false);
-    const [refreshRateLimit, setRefreshRateLimit] = useState<RefreshRateLimitStatus>(() => getRefreshRateLimitStatus());
+    const [refreshRateLimit, setRefreshRateLimit] = useState(INITIAL_REFRESH_RATE_LIMIT);
 
     const runCatalogFetch = useCallback(async ({ force = false, signal }: FetchCatalogOptions = {}) => {
         let didSucceed = false;

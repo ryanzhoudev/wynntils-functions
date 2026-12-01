@@ -131,6 +131,8 @@ export function getRefreshRateLimitStatus(now = Date.now()) {
     return statusForAttempts(activeRefreshAttempts(now));
 }
 
+export const INITIAL_REFRESH_RATE_LIMIT = statusForAttempts([]);
+
 export function reserveRefreshAttempt(now = Date.now()) {
     const attempts = activeRefreshAttempts(now);
     const allowed = attempts.length < REFRESH_RATE_LIMIT_MAX_ATTEMPTS;
