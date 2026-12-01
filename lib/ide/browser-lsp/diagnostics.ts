@@ -12,6 +12,7 @@ import {
 } from "@/lib/ide/browser-lsp/function-arguments";
 import { FunctionCall, hasArgumentValue, parse } from "@/lib/ide/browser-lsp/parser";
 import { BrowserTextDocument } from "@/lib/ide/browser-lsp/text-document";
+import { maskSourceRanges, parseTemplateSource, variableReferencePattern, type VariableDeclaration } from "@/lib/ide/template-source";
 import {
     createTypeInferenceContext,
     inferArgumentType,
@@ -24,77 +25,61 @@ import {
     validateFunctionSemantics,
 } from "@/lib/ide/browser-lsp/semantic-validation";
 
-const VARIABLE_DECLARATION_PATTERN = /^\s*let\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([^;]*);/gm;
-const PLACEHOLDER_PATTERN = /[@$]\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
 const VALID_FORMATTING_CODES = new Set("0123456789abcdefklmnorABCDEFKLMNOR".split(""));
 const VALID_ESCAPES = new Set(["\\", "n", "{", "}", "E", "B", "L", "M", "H", "&"]);
 
 const DIAGNOSTIC_SEVERITY_ERROR = 1;
 const DIAGNOSTIC_SEVERITY_WARNING = 2;
 
-type VariableDeclaration = {
-    offset: number;
-    length: number;
-};
-
 export function buildDiagnostics(document: BrowserTextDocument, catalog: FunctionsCatalog): LspDiagnostic[] {
     const diagnostics: LspDiagnostic[] = [];
     const documentText = document.getText();
+    const { declarations, comments, rawStrings } = parseTemplateSource(documentText);
+    const uncommented = maskSourceRanges(documentText, comments);
 
-    const declaredVariables = collectVariableDeclarations(documentText, document, diagnostics);
-    reportUndefinedPlaceholders(documentText, document, diagnostics, declaredVariables);
-    reportFunctionIssues(documentText, document, diagnostics, catalog);
-    reportTemplateSyntaxIssues(documentText, document, diagnostics);
+    const declaredVariables = collectVariableDeclarations(declarations, documentText, document, diagnostics);
+    reportUndefinedPlaceholders(uncommented, document, diagnostics, declaredVariables);
+    reportFunctionIssues(uncommented, document, diagnostics, catalog);
+    reportTemplateSyntaxIssues(maskSourceRanges(uncommented, rawStrings), document, diagnostics);
 
     return diagnostics;
 }
 
 function collectVariableDeclarations(
+    declarations: VariableDeclaration[],
     documentText: string,
     document: BrowserTextDocument,
     diagnostics: LspDiagnostic[],
 ) {
-    const declarations = new Map<string, VariableDeclaration>();
-    let match: RegExpExecArray | null;
-
-    VARIABLE_DECLARATION_PATTERN.lastIndex = 0;
-
-    while ((match = VARIABLE_DECLARATION_PATTERN.exec(documentText)) !== null) {
-        const variableName = match[1];
-        const declarationOffset = match.index;
-        const declarationLength = match[0].length;
-
-        if (declarations.has(variableName)) {
+    const names = new Set<string>();
+    for (const { name, start, end } of declarations) {
+        if (names.has(name)) {
             diagnostics.push(
                 createDiagnostic(
                     document,
                     documentText,
-                    declarationOffset,
-                    declarationLength,
+                    start,
+                    end - start,
                     DIAGNOSTIC_SEVERITY_WARNING,
-                    `Duplicate variable '${variableName}'`,
+                    `Duplicate variable '${name}'`,
                 ),
             );
             continue;
         }
 
-        declarations.set(variableName, { offset: declarationOffset, length: declarationLength });
+        names.add(name);
     }
 
-    return declarations;
+    return names;
 }
 
 function reportUndefinedPlaceholders(
     documentText: string,
     document: BrowserTextDocument,
     diagnostics: LspDiagnostic[],
-    declaredVariables: Map<string, VariableDeclaration>,
+    declaredVariables: Set<string>,
 ) {
-    let match: RegExpExecArray | null;
-
-    PLACEHOLDER_PATTERN.lastIndex = 0;
-
-    while ((match = PLACEHOLDER_PATTERN.exec(documentText)) !== null) {
+    for (const match of documentText.matchAll(variableReferencePattern)) {
         const variableName = match[1];
         const placeholderOffset = match.index;
         const placeholderLength = match[0].length;
@@ -326,11 +311,6 @@ function reportTemplateSyntaxIssues(documentText: string, document: BrowserTextD
     for (let index = 0; index < documentText.length; index++) {
         const character = documentText[index];
 
-        if (isRawStringStart(documentText, index)) {
-            index = findStringEndOffset(documentText, index + 1);
-            continue;
-        }
-
         if (character === "\\") {
             const nextCharacter = documentText[index + 1];
 
@@ -422,31 +402,6 @@ function reportTemplateSyntaxIssues(documentText: string, document: BrowserTextD
 
         index++;
     }
-}
-
-function isRawStringStart(documentText: string, index: number) {
-    const prefix = documentText[index];
-    const before = index === 0 ? "" : documentText[index - 1];
-
-    return (
-        (prefix === "r" || prefix === "R") &&
-        documentText[index + 1] === '"' &&
-        (index === 0 || !/[A-Za-z0-9_]/.test(before))
-    );
-}
-
-function findStringEndOffset(documentText: string, openingQuoteOffset: number) {
-    let index = openingQuoteOffset + 1;
-
-    while (index < documentText.length) {
-        if (documentText[index] === '"') {
-            return index;
-        }
-
-        index++;
-    }
-
-    return documentText.length - 1;
 }
 
 function createDiagnostic(
