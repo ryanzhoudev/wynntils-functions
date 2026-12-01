@@ -1,11 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { createCatalogFromResponse } from "@/lib/ide/browser-lsp/catalog";
 import { buildDiagnostics } from "@/lib/ide/browser-lsp/diagnostics";
-import {
-    createSemanticCompletionItems,
-    getSemanticValidationDescriptors,
-    hasSemanticArgumentValidation,
-} from "@/lib/ide/browser-lsp/semantic-validation";
+import { createSemanticCompletionItems } from "@/lib/ide/browser-lsp/semantic-validation";
+import { getSemanticValidationDescriptors, hasSemanticArgumentValidation } from "@/lib/semantic-validation-metadata";
 import { createTextDocument } from "@/lib/ide/browser-lsp/text-document";
 import { testCatalog, testFunction, createRepresentativeCatalog } from "@/tests/fixtures/catalog";
 
@@ -99,6 +96,7 @@ describe("semantic registry", () => {
             argumentIndex: 2,
             minimumPairs: 1,
             listName: "cases",
+            keyMatchesArgument: 0,
         });
     });
 

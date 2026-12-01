@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { validateFunctionCatalogResponse } from "@/lib/function-catalog-validation";
-import { getSemanticValidationDescriptors } from "@/lib/ide/browser-lsp/semantic-validation";
+import { getSemanticValidationDescriptors } from "@/lib/semantic-validation-metadata";
 import type { FunctionCatalogResponse } from "@/lib/types";
 
 const artifactPath = resolve(process.env.WYNNTILS_CATALOG_ARTIFACT ?? ".test-artifacts/function-catalog.json");

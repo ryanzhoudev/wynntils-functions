@@ -3,6 +3,7 @@ import { hasArgumentValue, type FunctionCall, type ParsedArgument } from "@/lib/
 import { TokenKind } from "@/lib/ide/browser-lsp/lexer";
 import { isTypeCompatible, type TypeInferenceContext, inferArgumentType } from "@/lib/ide/browser-lsp/type-system";
 import type { LspCompletionItem } from "@/lib/ide/types";
+import { semanticConstraintsByFunction, type SemanticConstraintDescriptor } from "@/lib/semantic-validation-metadata";
 import { normalizeFunctionLookupName } from "@/lib/function-names";
 
 export type SemanticIssue = {
@@ -25,50 +26,9 @@ export type SemanticCompletionContext = {
 };
 
 export type SemanticConstraint = {
-    descriptor?: SemanticConstraintDescriptor;
     validate?(context: SemanticValidationContext): SemanticIssue[];
     complete?(context: SemanticCompletionContext): LspCompletionItem[];
     ownsBareIdentifier?(argumentIndex: number): boolean;
-    validatesArgument?(argumentIndex: number): boolean;
-};
-
-export type SemanticConstraintDescriptor =
-    | {
-          kind: "allowedLiterals";
-          argumentIndex: number;
-          values: readonly string[];
-      }
-    | {
-          kind: "variadicPairs";
-          argumentIndex: number;
-          minimumPairs: number;
-          listName: string;
-      }
-    | {
-          kind: "listElements";
-          argumentIndex: number;
-          elementType: string;
-      }
-    | {
-          kind: "allowedNumbers";
-          argumentIndex: number;
-          values: readonly number[];
-      }
-    | {
-          kind: "numberRange";
-          argumentIndex: number;
-          minimum?: number;
-          maximum?: number;
-      };
-
-export type RegisteredSemanticConstraint = SemanticConstraintDescriptor & {
-    functionName: string;
-};
-
-export type FunctionSemanticSpec = {
-    constraints: SemanticConstraint[];
-    validate?(context: SemanticValidationContext): SemanticIssue[];
-    complete?(context: SemanticCompletionContext): LspCompletionItem[];
 };
 
 export type SemanticValidationRuntime = {
@@ -90,233 +50,45 @@ export type PairKeyConstraint = {
 };
 
 const COMPLETION_ITEM_KIND_ENUM_MEMBER = 20;
-const ARMOR_SLOTS = ["Helmet", "Chestplate", "Leggings", "Boots"] as const;
-const BOMB_SORT_ORDERS = ["NEWEST", "OLDEST"] as const;
-const WYNNCRAFT_SHADERS = [
-    "BLINK",
-    "FADE",
-    "FADE_2",
-    "GRADIENT",
-    "GRADIENT_2",
-    "ITALIC",
-    "ITALIC_2",
-    "RAINBOW",
-    "SHINE",
-    "WARP",
-] as const;
-const BACKGROUND_EDGE_STYLES = ["NONE", "PILL", "BOX", "FLAG", "RIBBON"] as const;
-const SPELL_DIRECTIONS = ["RLR", "RRR", "RLL", "RRL", "LRL", "LLL", "LRR", "LLR"] as const;
-const SPELL_CLASSES = [
-    "Mage",
-    "Dark Wizard",
-    "Archer",
-    "Hunter",
-    "Warrior",
-    "Knight",
-    "Assassin",
-    "Ninja",
-    "Shaman",
-    "Skyseer",
-] as const;
-const PROFESSIONS = [
-    "Woodcutting",
-    "Mining",
-    "Fishing",
-    "Farming",
-    "Alchemism",
-    "Armouring",
-    "Cooking",
-    "Jeweling",
-    "Scribing",
-    "Tailoring",
-    "Weaponsmithing",
-    "Woodworking",
-] as const;
-const MOUNT_TYPES = ["first", "horse", "wyvern", "adasaur"] as const;
-const MOUNT_STATS = [
-    "acceleration",
-    "altitude",
-    "jumpHeight",
-    "energy",
-    "handling",
-    "boost",
-    "speed",
-    "toughness",
-    "training",
-] as const;
-const LOOTRUN_BEACON_COLORS = [
-    "GREEN",
-    "YELLOW",
-    "BLUE",
-    "PURPLE",
-    "GRAY",
-    "ORANGE",
-    "RED",
-    "DARK_GRAY",
-    "WHITE",
-    "AQUA",
-    "PINK",
-    "CRIMSON",
-    "RAINBOW",
-] as const;
-const ACCESSORY_SLOTS = ["Ring_1", "Ring_2", "Bracelet", "Necklace"] as const;
-const DEBUFF_NAMES = [
-    "Bleeding",
-    "Blindness",
-    "Burning",
-    "Confused",
-    "Contaminated",
-    "Crystallized",
-    "Curse",
-    "Discombobulated",
-    "Enkindled",
-    "Freezing",
-    "Marked",
-    "Poison",
-    "Provoked",
-    "Resistance",
-    "Slowness",
-    "Trick",
-    "Twilight",
-    "Weakness",
-    "Whipped",
-    "Wind Prison",
-] as const;
 
-const semanticSpecs = new Map<string, FunctionSemanticSpec>();
+const constraintsByFunction = new Map(
+    Array.from(semanticConstraintsByFunction, ([name, descriptors]) => [name, descriptors.map(createConstraint)]),
+);
 
-function registerAllowedLiterals(functionNames: readonly string[], argumentIndex: number, values: readonly string[]) {
-    for (const functionName of functionNames) {
-        semanticSpecs.set(functionName, { constraints: [allowedLiterals(argumentIndex, values)] });
+function createConstraint(descriptor: SemanticConstraintDescriptor): SemanticConstraint {
+    const { argumentIndex } = descriptor;
+    switch (descriptor.kind) {
+        case "allowedLiterals":
+            return allowedLiterals(argumentIndex, descriptor.values);
+        case "allowedNumbers":
+            return allowedNumbers(argumentIndex, descriptor.values);
+        case "listElements":
+            return listElements(argumentIndex, descriptor.elementType);
+        case "numberRange":
+            return numberRange(argumentIndex, descriptor.minimum, descriptor.maximum);
+        case "variadicPairs":
+            return variadicPairs({
+                startIndex: argumentIndex,
+                minimumPairs: descriptor.minimumPairs,
+                listName: descriptor.listName,
+                keyConstraint: sameTypeAsArgument(descriptor.keyMatchesArgument),
+            });
     }
 }
-
-function registerListElements(functionNames: readonly string[], elementType: string) {
-    for (const functionName of functionNames) {
-        semanticSpecs.set(functionName, { constraints: [listElements(0, elementType)] });
-    }
-}
-
-function registerAllowedNumbers(functionNames: readonly string[], argumentIndex: number, values: readonly number[]) {
-    for (const functionName of functionNames) {
-        semanticSpecs.set(functionName, { constraints: [allowedNumbers(argumentIndex, values)] });
-    }
-}
-
-function registerNumberRange(
-    functionNames: readonly string[],
-    argumentIndex: number,
-    minimum?: number,
-    maximum?: number,
-) {
-    for (const functionName of functionNames) {
-        semanticSpecs.set(functionName, { constraints: [numberRange(argumentIndex, minimum, maximum)] });
-    }
-}
-
-registerAllowedLiterals(["accessory_durability", "equipped_accessory_name"], 0, ACCESSORY_SLOTS);
-registerAllowedLiterals(["armor_durability", "equipped_armor_name"], 0, ARMOR_SLOTS);
-registerAllowedLiterals(
-    [
-        "bomb_end_time",
-        "bomb_formatted_string",
-        "bomb_length",
-        "bomb_owner",
-        "bomb_remaining_time",
-        "bomb_start_time",
-        "bomb_type",
-        "bomb_world",
-    ],
-    2,
-    BOMB_SORT_ORDERS,
-);
-registerAllowedLiterals(["debuffs_in_radius_value"], 1, DEBUFF_NAMES);
-registerAllowedLiterals(["targeted_mob_debuff_value"], 3, DEBUFF_NAMES);
-registerAllowedLiterals(
-    [
-        "lootrun_beacon_count",
-        "lootrun_beacon_vibrant",
-        "lootrun_task_location",
-        "lootrun_task_name",
-        "lootrun_task_type",
-    ],
-    0,
-    LOOTRUN_BEACON_COLORS,
-);
-registerAllowedLiterals(["mount_name", "mount_potential"], 0, MOUNT_TYPES);
-registerAllowedLiterals(
-    [
-        "profession_level",
-        "profession_percentage",
-        "profession_xp",
-        "profession_xp_per_minute",
-        "profession_xp_per_minute_raw",
-    ],
-    0,
-    PROFESSIONS,
-);
-registerAllowedLiterals(["wynncraft_shader"], 0, WYNNCRAFT_SHADERS);
-registerListElements(["add", "max", "min", "multiply"], "Number");
-registerListElements(["and", "or"], "Boolean");
-registerListElements(["concat"], "String");
-registerListElements(["concat_styled_text"], "StyledText");
-registerAllowedNumbers(["chests_opened_this_session"], 0, [1, 2, 3, 4]);
-registerAllowedNumbers(["gradient_shader"], 0, [1, 2]);
-registerNumberRange(["brightness_shift", "hue_shift", "saturation_shift"], 1, -1, 1);
-registerNumberRange(["mirror_image_clone", "ophanim_orb"], 0, 0);
-
-semanticSpecs.set("spell_name_from_direction", {
-    constraints: [allowedLiterals(0, SPELL_DIRECTIONS), allowedLiterals(1, SPELL_CLASSES)],
-});
-semanticSpecs.set("spell_name_from_number", {
-    constraints: [allowedNumbers(0, [1, 2, 3, 4]), allowedLiterals(1, SPELL_CLASSES)],
-});
-semanticSpecs.set("capped_mount_stat", {
-    constraints: [allowedLiterals(0, MOUNT_TYPES), allowedLiterals(1, MOUNT_STATS)],
-});
-semanticSpecs.set("from_rgb", {
-    constraints: [numberRange(0, 0, 255), numberRange(1, 0, 255), numberRange(2, 0, 255)],
-});
-semanticSpecs.set("from_rgb_percent", {
-    constraints: [numberRange(0, 0, 1), numberRange(1, 0, 1), numberRange(2, 0, 1)],
-});
-semanticSpecs.set("to_background_text", {
-    constraints: [allowedLiterals(3, BACKGROUND_EDGE_STYLES), allowedLiterals(4, BACKGROUND_EDGE_STYLES)],
-});
-semanticSpecs.set("switch_case", {
-    constraints: [
-        variadicPairs({
-            startIndex: 2,
-            minimumPairs: 1,
-            listName: "cases",
-            keyConstraint: sameTypeAsArgument(0),
-        }),
-    ],
-});
-
-const semanticValidationDescriptors = Object.freeze(
-    Array.from(semanticSpecs.entries()).flatMap(([functionName, spec]) =>
-        spec.constraints.flatMap((constraint) =>
-            constraint.descriptor ? [{ functionName, ...constraint.descriptor }] : [],
-        ),
-    ),
-);
 
 export function validateFunctionSemantics(
     functionCall: FunctionCall,
     metadata: FunctionMetadata,
     runtime: SemanticValidationRuntime,
 ): SemanticIssue[] {
-    const spec = semanticSpecs.get(normalizeFunctionLookupName(metadata.canonicalName));
+    const constraints = constraintsByFunction.get(normalizeFunctionLookupName(metadata.canonicalName));
 
-    if (!spec) {
+    if (!constraints) {
         return [];
     }
 
     const context = createValidationContext(functionCall, metadata, runtime);
-    const issues = spec.constraints.flatMap((constraint) => constraint.validate?.(context) ?? []);
-
-    return issues.concat(spec.validate?.(context) ?? []);
+    return constraints.flatMap((constraint) => constraint.validate?.(context) ?? []);
 }
 
 export function collectSemanticBareLiteralOffsets(
@@ -332,9 +104,9 @@ export function collectSemanticBareLiteralOffsets(
             continue;
         }
 
-        const spec = semanticSpecs.get(normalizeFunctionLookupName(metadata.canonicalName));
+        const constraints = constraintsByFunction.get(normalizeFunctionLookupName(metadata.canonicalName));
 
-        if (!spec) {
+        if (!constraints) {
             continue;
         }
 
@@ -344,7 +116,7 @@ export function collectSemanticBareLiteralOffsets(
             if (
                 argument.tokens.length === 1 &&
                 argument.tokens[0].kind === TokenKind.Identifier &&
-                spec.constraints.some((constraint) => constraint.ownsBareIdentifier?.(argumentIndex))
+                constraints.some((constraint) => constraint.ownsBareIdentifier?.(argumentIndex))
             ) {
                 offsets.add(argument.tokens[0].offset);
             }
@@ -362,42 +134,22 @@ export function createSemanticCompletionItems(
         return [];
     }
 
-    const spec = semanticSpecs.get(normalizeFunctionLookupName(metadata.canonicalName));
+    const constraints = constraintsByFunction.get(normalizeFunctionLookupName(metadata.canonicalName));
 
-    if (!spec) {
+    if (!constraints) {
         return [];
     }
 
     const context = { activeParameter, metadata };
-    const items = spec.constraints.flatMap((constraint) => constraint.complete?.(context) ?? []);
-
-    return items.concat(spec.complete?.(context) ?? []);
+    return constraints.flatMap((constraint) => constraint.complete?.(context) ?? []);
 }
 
-export function hasSemanticArgumentValidation(functionName: string, argumentIndex: number) {
-    const spec = semanticSpecs.get(normalizeFunctionLookupName(functionName));
-
-    return Boolean(spec?.constraints.some((constraint) => constraint.validatesArgument?.(argumentIndex)));
-}
-
-export function getSemanticValidationDescriptors(): readonly RegisteredSemanticConstraint[] {
-    return semanticValidationDescriptors;
-}
-
-export function allowedLiterals(argumentIndex: number, values: readonly string[]): SemanticConstraint {
+function allowedLiterals(argumentIndex: number, values: readonly string[]): SemanticConstraint {
     const allowedValues = new Set(values);
     const expectedValues = values.map((value) => `'${value}'`).join(", ");
 
     return {
-        descriptor: {
-            kind: "allowedLiterals",
-            argumentIndex,
-            values: Object.freeze([...values]),
-        },
         ownsBareIdentifier(activeArgumentIndex) {
-            return activeArgumentIndex === argumentIndex;
-        },
-        validatesArgument(activeArgumentIndex) {
             return activeArgumentIndex === argumentIndex;
         },
         validate(context) {
@@ -437,19 +189,11 @@ export function allowedLiterals(argumentIndex: number, values: readonly string[]
     };
 }
 
-export function allowedNumbers(argumentIndex: number, values: readonly number[]): SemanticConstraint {
+function allowedNumbers(argumentIndex: number, values: readonly number[]): SemanticConstraint {
     const allowedValues = new Set(values);
     const expectedValues = values.join(", ");
 
     return {
-        descriptor: {
-            kind: "allowedNumbers",
-            argumentIndex,
-            values: Object.freeze([...values]),
-        },
-        validatesArgument(activeArgumentIndex) {
-            return activeArgumentIndex === argumentIndex;
-        },
         validate(context) {
             const argument = context.functionCall.arguments[argumentIndex];
 
@@ -486,21 +230,8 @@ export function allowedNumbers(argumentIndex: number, values: readonly number[])
     };
 }
 
-export function numberRange(argumentIndex: number, minimum?: number, maximum?: number): SemanticConstraint {
-    if (minimum === undefined && maximum === undefined) {
-        throw new Error("A numeric range requires at least one bound.");
-    }
-
+function numberRange(argumentIndex: number, minimum?: number, maximum?: number): SemanticConstraint {
     return {
-        descriptor: {
-            kind: "numberRange",
-            argumentIndex,
-            minimum,
-            maximum,
-        },
-        validatesArgument(activeArgumentIndex) {
-            return activeArgumentIndex === argumentIndex;
-        },
         validate(context) {
             const argument = context.functionCall.arguments[argumentIndex];
 
@@ -527,17 +258,8 @@ export function numberRange(argumentIndex: number, minimum?: number, maximum?: n
     };
 }
 
-export function variadicPairs(options: VariadicPairOptions): SemanticConstraint {
+function variadicPairs(options: VariadicPairOptions): SemanticConstraint {
     return {
-        descriptor: {
-            kind: "variadicPairs",
-            argumentIndex: options.startIndex,
-            minimumPairs: options.minimumPairs,
-            listName: options.listName,
-        },
-        validatesArgument(argumentIndex) {
-            return argumentIndex === options.startIndex;
-        },
         validate(context) {
             const listArgument = context.functionCall.arguments[options.startIndex];
             const elements = listArgument
@@ -611,16 +333,8 @@ export function variadicPairs(options: VariadicPairOptions): SemanticConstraint 
     };
 }
 
-export function listElements(argumentIndex: number, elementType: string): SemanticConstraint {
+function listElements(argumentIndex: number, elementType: string): SemanticConstraint {
     return {
-        descriptor: {
-            kind: "listElements",
-            argumentIndex,
-            elementType,
-        },
-        validatesArgument(activeArgumentIndex) {
-            return activeArgumentIndex === argumentIndex;
-        },
         validate(context) {
             const listArgument = context.functionCall.arguments[argumentIndex];
 
@@ -655,7 +369,7 @@ export function listElements(argumentIndex: number, elementType: string): Semant
     };
 }
 
-export function sameTypeAsArgument(referenceArgumentIndex: number): PairKeyConstraint {
+function sameTypeAsArgument(referenceArgumentIndex: number): PairKeyConstraint {
     return {
         validate(keyArgument, context, pairIndex) {
             const referenceArgument = context.functionCall.arguments[referenceArgumentIndex];
