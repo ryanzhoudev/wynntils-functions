@@ -279,7 +279,7 @@ describe("Wynntils Bot-compatible guild color analysis", () => {
         expect(evaluateGuildColor("#000000", [{ lab: { L: 0, a: 19.99, b: 0 } }]).uniqueEnough).toBe(false);
     });
 
-    it("preserves guild statistics through closest-color analysis", () => {
+    it("preserves guild identity status and statistics through closest-color analysis", () => {
         const stats = {
             currentTerritories: 2,
             currentSeasonRating: 12340,
@@ -287,10 +287,10 @@ describe("Wynntils Bot-compatible guild color analysis", () => {
         };
         const analysis = analyzeGuildColor(
             "#FF0000",
-            createGuildColorPalette([{ name: "Active", prefix: "ACT", color: "#FF0000", stats }]),
+            createGuildColorPalette([{ name: "Active", prefix: "ACT", color: "#FF0000", stats, wynncraftIdentityResolved: true }]),
         );
 
-        expect(analysis.groups[0].guilds[0].stats).toEqual(stats);
+        expect(analysis.groups[0].guilds[0]).toMatchObject({ stats, wynncraftIdentityResolved: true });
     });
 
     it("finds the nearest allowed value independently in all available RGB directions", () => {

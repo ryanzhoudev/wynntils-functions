@@ -6,7 +6,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import GuildStatsLink from "@/components/guild-stats-link";
-import { loadGuildColorData } from "@/lib/guild-color-client";
+import GuildColorDataCard from "@/components/guild-color-data-card";
+import { guildColorRouteHref, useGuildColorData } from "@/lib/use-guild-color-data";
 import {
     GUILD_COLOR_MAP_DEFAULT_LIGHTNESS,
     GUILD_COLOR_MAP_PREVIEW_RESOLUTION,
@@ -21,11 +22,7 @@ import {
     shouldApplyGuildColorMapResponse,
 } from "@/lib/guild-color-map";
 import {
-    createGuildColorPalette,
     evaluateGuildColor,
-    filterGuildColorsByActivity,
-    GUILD_ACTIVITY_RATING_THRESHOLD,
-    type GuildColorApiResponse,
     type GuildColorPaletteEntry,
     hexToRgb,
     MIN_GUILD_COLOR_DELTA_E,
@@ -34,7 +31,7 @@ import {
     rgbToHex,
 } from "@/lib/guild-colors";
 import { cn } from "@/lib/utils";
-import { ArrowLeft, Database, Filter, Map as MapIcon, RefreshCw, X } from "lucide-react";
+import { ArrowLeft, Filter, Map as MapIcon, RefreshCw, X } from "lucide-react";
 import Link from "next/link";
 import {
     type FormEvent,
@@ -56,8 +53,6 @@ interface GuildColorMapProps {
     initialIgnoreLowActivity: boolean;
 }
 
-type GuildColorStatsStatus = "loading" | "ready" | "unavailable";
-
 function roundLightness(lightness: number): number {
     return Math.round(lightness * 10) / 10;
 }
@@ -78,21 +73,6 @@ function replaceTargetQuery(color: string | null) {
     if (nextUrl !== currentUrl) {
         window.history.replaceState(window.history.state, "", nextUrl);
     }
-}
-
-function guildColorRouteHref(path: string, color: string | null, ignoreLowActivity: boolean): string {
-    const searchParams = new URLSearchParams();
-
-    if (color) {
-        searchParams.set("hex", color.slice(1));
-    }
-
-    if (ignoreLowActivity) {
-        searchParams.set("ignoreLowActivity", "1");
-    }
-
-    const query = searchParams.toString();
-    return query ? `${path}?${query}` : path;
 }
 
 function workerGroupsEqual(
@@ -144,13 +124,9 @@ export default function GuildColorMap({ initialColor, initialIgnoreLowActivity }
     const [lightness, setLightness] = useState(initialLightness);
     const [isAdjustingLightness, setIsAdjustingLightness] = useState(false);
     const [fullRenderResolution, setFullRenderResolution] = useState(GUILD_COLOR_MAP_RESOLUTION);
-    const [guildData, setGuildData] = useState<GuildColorApiResponse | null>(null);
+    const data = useGuildColorData(initialIgnoreLowActivity);
+    const { guildData, loadError, ignoreLowActivity, activityFilterPending, palette: groups } = data;
     const [workerGroups, setWorkerGroups] = useState<GuildColorMapWorkerGroup[]>([]);
-    const [loadError, setLoadError] = useState<string | null>(null);
-    const [loadAttempt, setLoadAttempt] = useState(0);
-    const [ignoreLowActivity, setIgnoreLowActivity] = useState(initialIgnoreLowActivity);
-    const [statsStatus, setStatsStatus] = useState<GuildColorStatsStatus>("loading");
-    const [statsError, setStatsError] = useState<string | null>(null);
     const [renderError, setRenderError] = useState<string | null>(null);
     const [renderedMap, setRenderedMap] = useState<GuildColorMapRenderResponse | null>(null);
     const [hoverSample, setHoverSample] = useState<MapHoverSample | null>(null);
@@ -159,23 +135,6 @@ export default function GuildColorMap({ initialColor, initialIgnoreLowActivity }
     const [jumpError, setJumpError] = useState<string | null>(
         initialColor && !normalizedInitialColor ? "Use a three- or six-digit hexadecimal color." : null,
     );
-    const activityFilterPending = ignoreLowActivity && statsStatus === "loading";
-    const activityFilterUnavailable = ignoreLowActivity && statsStatus === "unavailable";
-    const effectiveGuilds = useMemo(() => {
-        if (!guildData || activityFilterPending) {
-            return [];
-        }
-
-        return filterGuildColorsByActivity(
-            guildData.guilds,
-            ignoreLowActivity && statsStatus === "ready",
-        );
-    }, [activityFilterPending, guildData, ignoreLowActivity, statsStatus]);
-    const ignoredGuildCount =
-        guildData && ignoreLowActivity && statsStatus === "ready"
-            ? guildData.guilds.length - effectiveGuilds.length
-            : 0;
-    const groups = useMemo(() => createGuildColorPalette(effectiveGuilds), [effectiveGuilds]);
     const nextWorkerGroups = useMemo(
         () => groups.map(({ color, lab }) => ({ color, lab })),
         [groups],
@@ -239,44 +198,6 @@ export default function GuildColorMap({ initialColor, initialIgnoreLowActivity }
             window.removeEventListener("resize", handleWindowResize);
         };
     }, []);
-
-    useEffect(() => {
-        const controller = new AbortController();
-
-        async function loadGuildColors() {
-            setLoadError(null);
-            setStatsStatus("loading");
-            setStatsError(null);
-
-            try {
-                await loadGuildColorData(
-                    controller.signal,
-                    (data, phase) => {
-                        setGuildData(data);
-
-                        if (phase === "stats") {
-                            setStatsStatus("ready");
-                        }
-                    },
-                    (message) => {
-                        setStatsStatus("unavailable");
-                        setStatsError(message);
-                    },
-                );
-            } catch (error) {
-                if (controller.signal.aborted) {
-                    return;
-                }
-
-                setGuildData(null);
-                setLoadError(error instanceof Error ? error.message : "Guild color data is temporarily unavailable.");
-            }
-        }
-
-        void loadGuildColors();
-
-        return () => controller.abort();
-    }, [loadAttempt]);
 
     useEffect(() => {
         if (workerGroupsEqual(workerGroupsRef.current, nextWorkerGroups)) {
@@ -471,18 +392,8 @@ export default function GuildColorMap({ initialColor, initialIgnoreLowActivity }
     }
 
     function toggleActivityFilter() {
-        const enabled = !ignoreLowActivity;
-        const url = new URL(window.location.href);
-
-        if (enabled) {
-            url.searchParams.set("ignoreLowActivity", "1");
-        } else {
-            url.searchParams.delete("ignoreLowActivity");
-        }
-
-        setIgnoreLowActivity(enabled);
+        data.toggleActivityFilter();
         setHoverSample(null);
-        window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
     }
 
     const renderedMapIsPreview = Boolean(renderedMap && renderedMap.width === GUILD_COLOR_MAP_PREVIEW_RESOLUTION);
@@ -683,7 +594,7 @@ export default function GuildColorMap({ initialColor, initialIgnoreLowActivity }
                                             size="sm"
                                             variant="outline"
                                             className="mt-4"
-                                            onClick={() => setLoadAttempt((attempt) => attempt + 1)}
+                                            onClick={data.retry}
                                         >
                                             <RefreshCw className="size-4" aria-hidden="true" />
                                             Retry
@@ -815,52 +726,7 @@ export default function GuildColorMap({ initialColor, initialIgnoreLowActivity }
                         </CardContent>
                     </Card>
 
-                    <Card>
-                        <CardHeader>
-                            <CardTitle className="flex items-center gap-2">
-                                <Database className="size-4" aria-hidden="true" />
-                                Guild color data
-                            </CardTitle>
-                        </CardHeader>
-                        <CardContent className="space-y-2 text-sm">
-                            {guildData ? (
-                                <>
-                                    <div className="flex flex-wrap gap-2">
-                                        <Badge variant="secondary">
-                                            {groups.length.toLocaleString()} unique colors
-                                        </Badge>
-                                        <Badge variant="secondary">
-                                            {(activityFilterPending ? guildData.guilds : effectiveGuilds).length.toLocaleString()} guilds
-                                        </Badge>
-                                    </div>
-                                    {ignoreLowActivity && statsStatus === "ready" ? (
-                                        <p className="text-xs text-muted-foreground" data-testid="activity-filter-status">
-                                            Ignoring {ignoredGuildCount.toLocaleString()} guild
-                                            {ignoredGuildCount === 1 ? "" : "s"} missing from Wynncraft&apos;s guild directory
-                                            or with 0 territories and both season ratings below{" "}
-                                            {GUILD_ACTIVITY_RATING_THRESHOLD.toLocaleString()} SR.
-                                        </p>
-                                    ) : activityFilterPending ? (
-                                        <p className="text-xs text-amber-200" data-testid="activity-filter-status">
-                                            Waiting for activity statistics before filtering guild colors.
-                                        </p>
-                                    ) : activityFilterUnavailable ? (
-                                        <p className="text-xs text-amber-200" data-testid="activity-filter-status">
-                                            Activity filtering is unavailable. All guilds remain included
-                                            {statsError ? `: ${statsError}` : "."}
-                                        </p>
-                                    ) : null}
-                                    <p className="text-muted-foreground">
-                                        Athena response timestamp: {new Date(guildData.fetchedAt).toLocaleString()}.
-                                    </p>
-                                </>
-                            ) : loadError ? (
-                                <p className="text-amber-200">Unavailable. No claim map was calculated.</p>
-                            ) : (
-                                <p className="text-muted-foreground">Loading from the same-origin proxy…</p>
-                            )}
-                        </CardContent>
-                    </Card>
+                    <GuildColorDataCard data={data} view="map" />
                 </aside>
             </main>
         </div>

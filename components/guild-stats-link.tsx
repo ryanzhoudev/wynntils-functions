@@ -1,4 +1,4 @@
-import { guildStatsUrl, type GuildColorRecord, type GuildColorStatsMetadata } from "@/lib/guild-colors";
+import { GUILD_ACTIVITY_RATING_THRESHOLD, guildStatsUrl, type GuildColorRecord, type GuildColorStatsMetadata } from "@/lib/guild-colors";
 import { cn } from "@/lib/utils";
 import { ExternalLink } from "lucide-react";
 
@@ -8,8 +8,6 @@ interface GuildStatsLinkProps {
     className?: string;
 }
 
-const SEASON_RATING_HIGHLIGHT_THRESHOLD = 10_000;
-
 function formatStat(value: number | null | undefined): string {
     return value == null ? "—" : value.toLocaleString();
 }
@@ -17,7 +15,7 @@ function formatStat(value: number | null | undefined): string {
 function seasonRatingClassName(value: number | null | undefined): string {
     return cn(
         "font-medium tabular-nums text-foreground/75",
-        value != null && value < SEASON_RATING_HIGHLIGHT_THRESHOLD && "text-rose-300/80",
+        value != null && value < GUILD_ACTIVITY_RATING_THRESHOLD && "text-rose-300/80",
     );
 }
 
