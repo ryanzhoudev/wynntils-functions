@@ -77,6 +77,15 @@ export function CompiledOutputPanel({
                 ) : null}
             </CardHeader>
             <CardContent className="space-y-3">
+                {result.errors.length > 0 ? (
+                    <ul aria-label="Compile errors" className="space-y-1 text-sm text-amber-200">
+                        {result.errors.map(({ off, msg, position }, index) => (
+                            <li key={`${off}-${index}`}>
+                                Line {position.line + 1}, Col {position.character + 1} · {msg}
+                            </li>
+                        ))}
+                    </ul>
+                ) : null}
                 <textarea
                     value={result.code}
                     readOnly

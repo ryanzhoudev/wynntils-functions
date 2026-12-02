@@ -18,6 +18,14 @@ test("real worker publishes exact semantic diagnostics and marker locations", as
     await expect(page.getByText("Line 1, Col 23")).toBeVisible();
 });
 
+test("compile shows the source location and reason for circular variables", async ({ page }) => {
+    await openIde(page, "// compiled source\nlet a = @{a};\n@{a}");
+    await page.getByRole("button", { name: "Compile", exact: true }).click();
+    await expect(page.getByRole("list", { name: "Compile errors" })).toContainText(
+        "Line 2, Col 1 · Circular variable reference involving 'a'",
+    );
+});
+
 test("switch bracket pairs and the multiline regression corpus are valid", async ({ page }) => {
     await openIde(page, `${validRegressionCorpus}\n\n{accessory_durability("Invalid")}`);
 

@@ -84,5 +84,5 @@ export type LspSignatureHelp = {
 
 export type CompileResult = {
     code: string;
-    errors: { off: number; msg: string }[];
+    errors: { off: number; msg: string; position: LspPosition }[];
 };
