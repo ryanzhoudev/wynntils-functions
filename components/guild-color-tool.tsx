@@ -701,7 +701,7 @@ export default function GuildColorTool({
                         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_17rem]">
                             <Card>
                                 <CardHeader>
-                                    <CardTitle>Chosen color</CardTitle>
+                                    <CardTitle as="h3">Chosen color</CardTitle>
                                     <code className="text-sm text-muted-foreground">
                                         {normalizedColor ?? "Invalid color"}
                                     </code>
@@ -717,7 +717,7 @@ export default function GuildColorTool({
                             <Card>
                                 <CardHeader className="flex-row items-start justify-between gap-3 space-y-0">
                                     <div className="min-w-0 flex-1 space-y-1.5">
-                                        <CardTitle>Comparison preview</CardTitle>
+                                        <CardTitle as="h3">Comparison preview</CardTitle>
                                         <p className="text-sm text-muted-foreground">
                                             {activeSelection
                                                 ? `${activeSelection.label} · ${activeSelection.color}`
@@ -756,7 +756,7 @@ export default function GuildColorTool({
                             </Card>
                             <Card className="flex flex-col md:col-span-2 xl:col-span-1">
                                 <CardHeader>
-                                    <CardTitle>Closest allowed</CardTitle>
+                                    <CardTitle as="h3">Closest allowed</CardTitle>
                                 </CardHeader>
                                 <CardContent className="flex-1">
                                     {analysis ? (

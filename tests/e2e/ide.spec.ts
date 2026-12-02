@@ -55,10 +55,13 @@ test("context, compile output, files, and persistence work end to end", async ({
         '{accessory_durability("Ring_1")}',
     );
 
-    await page.getByRole("button", { name: "Create file from output" }).click();
-    const fileSelect = page.locator("select");
+    const fileSelect = page.getByRole("combobox", { name: "Active file" });
+    await fileSelect.focus();
+    // Activate the action without first moving focus away from the file selector.
+    await page.getByRole("button", { name: "Create file from output" }).dispatchEvent("click");
+    await expect(fileSelect).toBeFocused();
     await expect(fileSelect.locator("option:checked")).toHaveText("e2e-compiled.wynntils");
-    await expect(fileSelect).toHaveCSS("animation-name", "ide-file-select-flash");
+    await expect(fileSelect.locator("..").locator("span[aria-hidden]")).toHaveCSS("animation-name", "ide-file-select-flash");
 
     page.once("dialog", (dialog) => dialog.accept("second"));
     await page.getByRole("button", { name: "New", exact: true }).click();
