@@ -13,44 +13,25 @@ import {
     type GuildSeasonLeaderboard,
 } from "@/lib/guild-stats";
 import { connection, NextResponse } from "next/server";
+import { fetchAthenaGuildList, fetchGuildSource } from "@/lib/guild-color-upstream";
 
 export const runtime = "nodejs";
 export const revalidate = 60;
 
-const ATHENA_GUILD_LIST_URL = "https://athena.wynntils.com/cache/get/guildList";
 const WYNNCRAFT_GUILD_DIRECTORY_URL = "https://api.wynncraft.com/v3/guild/list/guild";
 const WYNNCRAFT_TERRITORY_LIST_URL = "https://api.wynncraft.com/v3/guild/list/territory";
 const WYNNCRAFT_GUILD_SEASONS_URL = "https://api.wynncraft.com/v3/guild/seasons";
 const WYNNCRAFT_LEADERBOARD_BASE_URL = "https://api.wynncraft.com/v3/leaderboards";
-const COLOR_CACHE_SECONDS = 10 * 60;
 const STATS_CACHE_SECONDS = 60;
 const SEASON_CACHE_SECONDS = 10 * 60;
 
-interface UpstreamJson {
-    payload: unknown;
-}
-
-async function fetchJson(url: string, cacheSeconds: number): Promise<UpstreamJson> {
-    const response = await fetch(url, {
-        headers: {
-            Accept: "application/json",
-        },
-        next: {
-            revalidate: cacheSeconds,
-        },
-    });
-
-    if (!response.ok) {
-        throw new Error(`${url} returned HTTP ${response.status}.`);
-    }
-
-    return {
-        payload: await response.json(),
-    };
+async function fetchWynncraftJson(url: string, cacheSeconds: number): Promise<unknown> {
+    const response = await fetchGuildSource(url, cacheSeconds, 3_000);
+    return response.json();
 }
 
 function parseOptionalResult<T>(
-    result: PromiseSettledResult<UpstreamJson>,
+    result: PromiseSettledResult<unknown>,
     label: string,
     parse: (payload: unknown) => T,
 ): T | null {
@@ -60,7 +41,7 @@ function parseOptionalResult<T>(
     }
 
     try {
-        return parse(result.value.payload);
+        return parse(result.value);
     } catch (error) {
         console.warn(`Failed to parse optional ${label} data`, error);
         return null;
@@ -73,7 +54,7 @@ async function fetchSeasonLeaderboard(season: GuildSeasonMetadata | null): Promi
     }
 
     const url = `${WYNNCRAFT_LEADERBOARD_BASE_URL}/guildSeason${encodeURIComponent(season.id)}?resultLimit=${GUILD_SEASON_LEADERBOARD_LIMIT}`;
-    const { payload } = await fetchJson(url, SEASON_CACHE_SECONDS);
+    const payload = await fetchWynncraftJson(url, SEASON_CACHE_SECONDS);
 
     return parseGuildSeasonLeaderboard(payload);
 }
@@ -95,17 +76,17 @@ export async function GET() {
 
     try {
         const [athenaResult, directoryResult, territoryResult, seasonsResult] = await Promise.allSettled([
-            fetchJson(ATHENA_GUILD_LIST_URL, COLOR_CACHE_SECONDS),
-            fetchJson(WYNNCRAFT_GUILD_DIRECTORY_URL, SEASON_CACHE_SECONDS),
-            fetchJson(WYNNCRAFT_TERRITORY_LIST_URL, STATS_CACHE_SECONDS),
-            fetchJson(WYNNCRAFT_GUILD_SEASONS_URL, SEASON_CACHE_SECONDS),
+            fetchAthenaGuildList().then((response) => response.json()),
+            fetchWynncraftJson(WYNNCRAFT_GUILD_DIRECTORY_URL, SEASON_CACHE_SECONDS),
+            fetchWynncraftJson(WYNNCRAFT_TERRITORY_LIST_URL, STATS_CACHE_SECONDS),
+            fetchWynncraftJson(WYNNCRAFT_GUILD_SEASONS_URL, SEASON_CACHE_SECONDS),
         ]);
 
         if (athenaResult.status === "rejected") {
             throw athenaResult.reason;
         }
 
-        const { guilds: parsedGuilds } = parseAthenaGuildColors(athenaResult.value.payload);
+        const { guilds: parsedGuilds } = parseAthenaGuildColors(athenaResult.value);
 
         if (parsedGuilds.length === 0) {
             throw new Error("Athena returned no usable guild colors.");

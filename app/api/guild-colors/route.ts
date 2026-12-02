@@ -1,11 +1,9 @@
 import { type GuildColorApiResponse, parseAthenaGuildColors } from "@/lib/guild-colors";
+import { ATHENA_CACHE_SECONDS, ATHENA_GUILD_LIST_URL, fetchAthenaGuildList } from "@/lib/guild-color-upstream";
 import { connection, NextResponse } from "next/server";
 
 export const runtime = "nodejs";
 export const revalidate = 600;
-
-const ATHENA_GUILD_LIST_URL = "https://athena.wynntils.com/cache/get/guildList";
-const CACHE_SECONDS = 10 * 60;
 
 function readFetchedAt(response: Response): number {
     const timestamp = Number(response.headers.get("timestamp"));
@@ -17,18 +15,7 @@ export async function GET() {
     await connection();
 
     try {
-        const upstreamResponse = await fetch(ATHENA_GUILD_LIST_URL, {
-            headers: {
-                Accept: "application/json",
-            },
-            next: {
-                revalidate: CACHE_SECONDS,
-            },
-        });
-
-        if (!upstreamResponse.ok) {
-            throw new Error(`Athena returned HTTP ${upstreamResponse.status}.`);
-        }
+        const upstreamResponse = await fetchAthenaGuildList();
 
         const { guilds } = parseAthenaGuildColors(await upstreamResponse.json());
 
@@ -39,7 +26,7 @@ export async function GET() {
         const payload: GuildColorApiResponse = {
             guilds,
             fetchedAt: readFetchedAt(upstreamResponse),
-            cacheSeconds: CACHE_SECONDS,
+            cacheSeconds: ATHENA_CACHE_SECONDS,
             stats: null,
             source: {
                 url: ATHENA_GUILD_LIST_URL,
@@ -50,7 +37,7 @@ export async function GET() {
 
         return NextResponse.json(payload, {
             headers: {
-                "Cache-Control": `public, max-age=0, s-maxage=${CACHE_SECONDS}, stale-while-revalidate=60`,
+                "Cache-Control": `public, max-age=0, s-maxage=${ATHENA_CACHE_SECONDS}, stale-while-revalidate=60`,
             },
         });
     } catch (error) {

@@ -67,9 +67,7 @@ describe("guild color client loading", () => {
             vi
                 .fn()
                 .mockResolvedValueOnce(jsonResponse(colors))
-                .mockResolvedValueOnce(
-                    jsonResponse({ error: "Guild activity statistics are temporarily unavailable." }, false),
-                ),
+                .mockResolvedValueOnce(jsonResponse({ error: "Statistics are being updated." }, false)),
         );
         const updates: Array<{ data: GuildColorApiResponse; phase: GuildColorDataPhase }> = [];
         const onStatsUnavailable = vi.fn();
@@ -81,8 +79,50 @@ describe("guild color client loading", () => {
         );
 
         expect(updates.map(({ phase }) => phase)).toEqual(["colors"]);
-        expect(onStatsUnavailable).toHaveBeenCalledWith(
-            "Guild activity statistics are temporarily unavailable.",
+        expect(onStatsUnavailable).toHaveBeenCalledWith("Statistics are being updated.");
+    });
+
+    it.each([
+        new Response("<html>Bad Gateway</html>", { status: 502 }),
+        Response.json({ ...colors, guilds: [] }),
+        Response.json({ ...colors, guilds: [{ name: "Bad entry", prefix: "BAD", color: "invalid" }] }),
+    ])("rejects an unusable color response before publishing a verdict", async (response) => {
+        const fetchMock = vi.fn().mockResolvedValueOnce(response);
+        vi.stubGlobal("fetch", fetchMock);
+        const onData = vi.fn();
+
+        await expect(loadGuildColorData(new AbortController().signal, onData)).rejects.toThrow(
+            "Guild color data is temporarily unavailable.",
         );
+        expect(onData).not.toHaveBeenCalled();
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+        new Response("<html>Gateway Timeout</html>", { status: 504 }),
+        Response.json({ ...stats, guilds: [{ ...stats.guilds[0], stats: { currentTerritories: "none" } }] }),
+    ])("keeps usable colors when stats cannot be read", async (response) => {
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse(colors)).mockResolvedValueOnce(response));
+        const onData = vi.fn();
+        const onStatsUnavailable = vi.fn();
+
+        await loadGuildColorData(new AbortController().signal, onData, onStatsUnavailable);
+        expect(onData).toHaveBeenCalledExactlyOnceWith(colors, "colors");
+        expect(onStatsUnavailable).toHaveBeenCalledWith("Guild activity statistics are temporarily unavailable.");
+    });
+
+    it("does not publish data or a stats error after cancellation", async () => {
+        const controller = new AbortController();
+        const onData = vi.fn(() => controller.abort());
+        const onStatsUnavailable = vi.fn();
+        vi.stubGlobal(
+            "fetch",
+            vi.fn().mockResolvedValueOnce(jsonResponse(colors)).mockResolvedValueOnce(Response.json(stats)),
+        );
+
+        await loadGuildColorData(controller.signal, onData, onStatsUnavailable);
+        expect(onData).toHaveBeenCalledExactlyOnceWith(colors, "colors");
+        expect(onStatsUnavailable).not.toHaveBeenCalled();
     });
 });
