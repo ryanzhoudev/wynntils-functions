@@ -53,13 +53,12 @@ export function loadWorkspaceFromStorage(): IdeWorkspace {
         return createDefaultWorkspace();
     }
 
-    const raw = window.localStorage.getItem(IDE_STORAGE_KEY);
-
-    if (!raw) {
-        return createDefaultWorkspace();
-    }
-
     try {
+        const raw = window.localStorage.getItem(IDE_STORAGE_KEY);
+        if (!raw) {
+            return createDefaultWorkspace();
+        }
+
         const parsed = JSON.parse(raw) as unknown;
 
         if (!isWorkspace(parsed) || parsed.files.length === 0) {
