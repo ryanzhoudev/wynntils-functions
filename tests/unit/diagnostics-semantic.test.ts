@@ -41,7 +41,7 @@ describe("generic diagnostics", () => {
         expect(messages).toContain("Undefined variable 'missing'");
         expect(messages).toContain("Unknown formatting code '&z'");
         expect(messages).toContain("Unknown escape sequence '\\q'");
-        expect(messages).toContain("Hex color codes must use &#AARRGGBB");
+        expect(messages).toContain("Hex color codes must use &#RRGGBBAA");
     });
 
     describe("optional argument groups", () => {

@@ -58,6 +58,8 @@ export default function WynntilsIde() {
     const functionCatalog = useFunctionCatalog();
     const lspClientRef = useRef<WynntilsLspClient | null>(null);
     const diagnosticsByUriRef = useRef<Map<string, LspDiagnostic[]>>(new Map());
+    const editorRef = useRef<MonacoEditor.IStandaloneCodeEditor | null>(null);
+    const monacoRef = useRef<MonacoApi | null>(null);
     const {
         workspace,
         activeFile,
@@ -72,14 +74,22 @@ export default function WynntilsIde() {
         updateActiveFileContent,
     } = useIdeWorkspace((file) => {
         const uri = createIdeFileUri(file.id);
-        void lspClientRef.current?.closeDocument(uri);
+        void lspClientRef.current?.closeDocument(uri).catch(() => {
+            // The worker may already have been disposed.
+        });
         diagnosticsByUriRef.current.delete(uri);
+        const monaco = monacoRef.current;
+        const model = monaco?.editor.getModel(monaco.Uri.parse(uri));
+        if (model) {
+            const editor = editorRef.current;
+            if (editor && editor.getModel() === model) editor.setModel(null);
+            model.dispose();
+        }
     });
 
     const [compileResult, setCompileResult] = useState<CompileResult | null>(null);
     const [compileStatus, setCompileStatus] = useState<CompileStatus | null>(null);
     const [isCompiling, setIsCompiling] = useState(false);
-    const [isCopyingCompiledOutput, setIsCopyingCompiledOutput] = useState(false);
     const [fileSelectFlashKey, setFileSelectFlashKey] = useState(0);
 
     const [diagnosticMarkers, setDiagnosticMarkers] = useState<MonacoEditor.IMarkerData[]>([]);
@@ -91,8 +101,6 @@ export default function WynntilsIde() {
 
     const fileImportRef = useRef<HTMLInputElement>(null);
 
-    const editorRef = useRef<MonacoEditor.IStandaloneCodeEditor | null>(null);
-    const monacoRef = useRef<MonacoApi | null>(null);
     const compiledOutputRef = useRef<HTMLDivElement | null>(null);
     const providerDisposablesRef = useRef<IDisposable[]>([]);
     const editorDisposablesRef = useRef<IDisposable[]>([]);
@@ -217,51 +225,47 @@ export default function WynntilsIde() {
     }, []);
 
     useEffect(() => {
-        if (!functionCatalog.data) {
-            window.queueMicrotask(() => {
-                setLspStatus("connecting");
-                setLspError(functionCatalog.error);
-            });
-        }
-    }, [functionCatalog.data, functionCatalog.error]);
-
-    useEffect(() => {
-        if (!functionCatalog.data) {
+        const catalog = functionCatalog.data;
+        if (!catalog) {
             return;
         }
 
-        const lspClient = new WynntilsLspClient(functionCatalog.data);
-        let isDisposed = false;
-        lspClientRef.current = lspClient;
+        const existingClient = lspClientRef.current;
+        const lspClient = existingClient ?? new WynntilsLspClient(catalog);
+        if (!existingClient) {
+            lspClientRef.current = lspClient;
+            lspClient.onDiagnostics((params) => {
+                if (params.diagnostics.length > 0) {
+                    diagnosticsByUriRef.current.set(params.uri, params.diagnostics);
+                } else {
+                    diagnosticsByUriRef.current.delete(params.uri);
+                }
+                applyDiagnosticsForUri(params.uri);
+            });
+        }
 
-        const unsubscribeDiagnostics = lspClient.onDiagnostics((params) => {
-            diagnosticsByUriRef.current.set(params.uri, params.diagnostics ?? []);
-            applyDiagnosticsForUri(params.uri);
-        });
-
-        window.queueMicrotask(() => {
-            setLspStatus("connecting");
-            setLspError(null);
-        });
-
-        void lspClient
-            .connect()
+        let current = true;
+        const ready = existingClient ? lspClient.updateCatalog(catalog) : lspClient.connect();
+        void ready
             .then(() => {
-                if (isDisposed) {
+                if (!current) {
                     return;
                 }
 
                 setLspStatus("ready");
+                setLspError(null);
                 ensureProvidersRegistered();
 
                 if (activeFileRef.current && activeUriRef.current) {
-                    void lspClient.syncDocument(activeUriRef.current, activeFileRef.current.content);
+                    void lspClient.syncDocument(activeUriRef.current, activeFileRef.current.content).catch(() => {
+                        // The active file or the worker may close while syncing.
+                    });
                 }
 
                 refreshSignatureHelp();
             })
             .catch((error) => {
-                if (isDisposed) {
+                if (!current) {
                     return;
                 }
 
@@ -270,14 +274,7 @@ export default function WynntilsIde() {
             });
 
         return () => {
-            isDisposed = true;
-            unsubscribeDiagnostics();
-
-            providerDisposablesRef.current.forEach((disposable) => disposable.dispose());
-            providerDisposablesRef.current = [];
-
-            lspClient.dispose();
-            lspClientRef.current = null;
+            current = false;
         };
     }, [applyDiagnosticsForUri, ensureProvidersRegistered, functionCatalog.data, refreshSignatureHelp]);
 
@@ -301,6 +298,10 @@ export default function WynntilsIde() {
 
             disposablesRef.current.forEach((disposable) => disposable.dispose());
             disposablesRef.current = [];
+            providerDisposablesRef.current.forEach((disposable) => disposable.dispose());
+            providerDisposablesRef.current = [];
+            lspClientRef.current?.dispose();
+            lspClientRef.current = null;
         };
     }, []);
 
@@ -323,7 +324,9 @@ export default function WynntilsIde() {
             const currentFile = activeFileRef.current;
 
             if (lspClient && currentFile) {
-                void lspClient.syncDocument(activeFileUri, currentFile.content);
+                void lspClient.syncDocument(activeFileUri, currentFile.content).catch(() => {
+                    // The document can close before its sync completes.
+                });
             }
 
             refreshSignatureHelp();
@@ -424,22 +427,6 @@ export default function WynntilsIde() {
         setFileSelectFlashKey((current) => current + 1);
     };
 
-    const copyCompiledOutput = useCallback(async () => {
-        if (!compileResult || compileResult.code.length === 0) {
-            return;
-        }
-
-        setIsCopyingCompiledOutput(true);
-
-        try {
-            await navigator.clipboard.writeText(compileResult.code);
-        } finally {
-            window.setTimeout(() => {
-                setIsCopyingCompiledOutput(false);
-            }, 1200);
-        }
-    }, [compileResult]);
-
     const jumpToDiagnostic = (marker: MonacoEditor.IMarkerData) => {
         const editor = editorRef.current;
 
@@ -471,6 +458,8 @@ export default function WynntilsIde() {
             window.removeEventListener("keydown", onWindowKeyDown);
         };
     }, [compileActiveFile]);
+
+    const catalogError = functionCatalog.data ? null : functionCatalog.error;
 
     return (
         <div className="min-h-screen bg-background text-foreground">
@@ -514,8 +503,8 @@ export default function WynntilsIde() {
                             showDiagnostics={showDiagnostics}
                             diagnosticCount={diagnosticMarkers.length}
                             functionCount={lspStatus === "ready" ? (functionCatalog.data?.count ?? 0) : 0}
-                            lspStatus={lspStatus}
-                            lspError={lspError}
+                            lspStatus={catalogError ? "error" : lspStatus}
+                            lspError={catalogError ?? lspError}
                             onSelectFile={setActiveFileId}
                             onCreate={createNewFile}
                             onRename={renameActiveFile}
@@ -526,6 +515,19 @@ export default function WynntilsIde() {
                             onCompile={() => void compileActiveFile()}
                             onToggleDiagnostics={() => setShowDiagnostics((current) => !current)}
                         />
+                        {catalogError && (
+                            <div className="flex items-center gap-2 text-sm">
+                                <span role="alert">{catalogError}</span>
+                                <Button
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => void functionCatalog.refresh()}
+                                    disabled={functionCatalog.isLoading || functionCatalog.refreshRateLimit.isLimited}
+                                >
+                                    Retry catalog
+                                </Button>
+                            </div>
+                        )}
                     </CardHeader>
 
                     <CardContent className="px-3 pb-3 pt-0">
@@ -561,9 +563,7 @@ export default function WynntilsIde() {
                     <CompiledOutputPanel
                         result={compileResult}
                         status={compileStatus}
-                        isCopying={isCopyingCompiledOutput}
                         containerRef={compiledOutputRef}
-                        onCopy={() => void copyCompiledOutput()}
                         onCreateFile={createFileFromCompiledOutput}
                     />
                 ) : null}

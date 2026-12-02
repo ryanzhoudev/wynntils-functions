@@ -22,13 +22,9 @@ type PendingRequest = {
     timeoutId: ReturnType<typeof setTimeout>;
 };
 
-type QueuedDocumentSync = {
-    text: string;
-    resolvers: Array<{
-        resolve: () => void;
-        reject: (error: Error) => void;
-    }>;
-    isFlushing: boolean;
+type OpenDocument = {
+    pendingText?: string;
+    sync?: Promise<void>;
 };
 
 export class WynntilsLspClient {
@@ -37,7 +33,7 @@ export class WynntilsLspClient {
     private requestId = 1;
     private connectPromise: Promise<void> | null = null;
     private readonly pendingRequests = new Map<number, PendingRequest>();
-    private readonly queuedDocumentSyncs = new Map<string, QueuedDocumentSync>();
+    private readonly documents = new Map<string, OpenDocument>();
     private readonly diagnosticsHandlers = new Set<DiagnosticsHandler>();
 
     constructor(private catalog: FunctionCatalogResponse) {}
@@ -53,7 +49,9 @@ export class WynntilsLspClient {
         this.worker = worker;
 
         worker.onmessage = (event: MessageEvent<WorkerMessage>) => {
-            this.handleWorkerMessage(event.data);
+            if (worker === this.worker) {
+                this.handleWorkerMessage(event.data);
+            }
         };
 
         worker.onerror = (event) => {
@@ -81,29 +79,16 @@ export class WynntilsLspClient {
         await this.request("updateCatalog", { catalog });
     }
 
-    async syncDocument(uri: string, text: string) {
-        await this.connect();
-
-        return new Promise<void>((resolve, reject) => {
-            const queued = this.queuedDocumentSyncs.get(uri);
-
-            if (queued) {
-                queued.text = text;
-                queued.resolvers.push({ resolve, reject });
-                return;
-            }
-
-            this.queuedDocumentSyncs.set(uri, {
-                text,
-                resolvers: [{ resolve, reject }],
-                isFlushing: false,
-            });
-
-            this.flushDocumentSync(uri);
-        });
+    syncDocument(uri: string, text: string) {
+        const document = this.documents.get(uri) ?? {};
+        this.documents.set(uri, document);
+        document.pendingText = text;
+        document.sync ??= this.flushDocumentSync(uri, document);
+        return document.sync;
     }
 
     async closeDocument(uri: string) {
+        this.documents.delete(uri);
         await this.connect();
         await this.request("closeDocument", { uri });
     }
@@ -113,25 +98,17 @@ export class WynntilsLspClient {
         position: LspPosition,
         triggerCharacter?: string,
     ): Promise<LspCompletionItem[]> {
-        await this.connect();
-
-        return this.request("requestCompletion", {
-            uri,
-            position,
-            triggerCharacter,
-        });
+        return this.withSyncedDocument(uri, [], () =>
+            this.request("requestCompletion", { uri, position, triggerCharacter }),
+        );
     }
 
     async requestHover(uri: string, position: LspPosition): Promise<LspHover | null> {
-        await this.connect();
-
-        return this.request("requestHover", { uri, position });
+        return this.withSyncedDocument(uri, null, () => this.request("requestHover", { uri, position }));
     }
 
     async requestSignatureHelp(uri: string, position: LspPosition): Promise<LspSignatureHelp | null> {
-        await this.connect();
-
-        return this.request("requestSignatureHelp", { uri, position });
+        return this.withSyncedDocument(uri, null, () => this.request("requestSignatureHelp", { uri, position }));
     }
 
     onDiagnostics(handler: DiagnosticsHandler) {
@@ -143,10 +120,7 @@ export class WynntilsLspClient {
     }
 
     dispose() {
-        this.queuedDocumentSyncs.forEach((queued) => {
-            queued.resolvers.forEach(({ reject }) => reject(new Error("LSP client disposed")));
-        });
-        this.queuedDocumentSyncs.clear();
+        this.documents.clear();
 
         this.pendingRequests.forEach((pending) => {
             clearTimeout(pending.timeoutId);
@@ -189,45 +163,34 @@ export class WynntilsLspClient {
         });
     }
 
-    private flushDocumentSync(uri: string) {
-        const queued = this.queuedDocumentSyncs.get(uri);
+    private async flushDocumentSync(uri: string, document: OpenDocument) {
+        try {
+            await this.connect();
+            while (this.documents.get(uri) === document && document.pendingText !== undefined) {
+                const text = document.pendingText;
+                await this.request("syncDocument", { uri, text });
+                if (document.pendingText === text) {
+                    break;
+                }
+            }
+        } finally {
+            document.pendingText = undefined;
+            document.sync = undefined;
+        }
+    }
 
-        if (!queued || queued.isFlushing) {
-            return;
+    private async withSyncedDocument<T>(uri: string, emptyResult: T, query: () => Promise<T>): Promise<T> {
+        const document = this.documents.get(uri);
+        await this.connect();
+        while (document?.sync && this.documents.get(uri) === document) {
+            await document.sync;
         }
 
-        queued.isFlushing = true;
-        const text = queued.text;
-
-        void this.request("syncDocument", { uri, text })
-            .then(() => {
-                const latest = this.queuedDocumentSyncs.get(uri);
-
-                if (!latest) {
-                    return;
-                }
-
-                if (latest.text !== text) {
-                    latest.isFlushing = false;
-                    this.flushDocumentSync(uri);
-                    return;
-                }
-
-                this.queuedDocumentSyncs.delete(uri);
-                latest.resolvers.forEach(({ resolve }) => resolve());
-            })
-            .catch((error) => {
-                const latest = this.queuedDocumentSyncs.get(uri);
-
-                if (!latest) {
-                    return;
-                }
-
-                this.queuedDocumentSyncs.delete(uri);
-                latest.resolvers.forEach(({ reject }) =>
-                    reject(error instanceof Error ? error : new Error("Document sync failed")),
-                );
-            });
+        if (this.documents.get(uri) !== document) {
+            return emptyResult;
+        }
+        const result = await query();
+        return this.documents.get(uri) === document ? result : emptyResult;
     }
 
     private handleWorkerMessage(message: WorkerMessage) {
@@ -264,10 +227,7 @@ export class WynntilsLspClient {
         });
         this.pendingRequests.clear();
 
-        this.queuedDocumentSyncs.forEach((queued) => {
-            queued.resolvers.forEach(({ reject }) => reject(error));
-        });
-        this.queuedDocumentSyncs.clear();
+        this.documents.clear();
 
         this.worker?.terminate();
         this.worker = null;
