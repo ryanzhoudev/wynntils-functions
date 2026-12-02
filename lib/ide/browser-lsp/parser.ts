@@ -42,17 +42,18 @@ export function hasArgumentValue(argument: ParsedArgument | undefined): argument
     return Boolean(argument && argument.tokens.length > 0 && argument.text.trim().length > 0);
 }
 
-export function parse(sourceText: string): ParseResult {
-    const tokens = lex(sourceText);
+export function parse(sourceText: string, tokens = lex(sourceText)): ParseResult {
     const functionCalls: FunctionCall[] = [];
     const parseErrors: ParseError[] = [];
-    const openingBraces: Array<{ offset: number; length: number }> = [];
+    const openingBraces: Array<{ offset: number; length: number; parenthesisDepth: number }> = [];
+    const openParentheses: number[] = [];
+    const closingParentheses = new Map<number, number>();
     const expressionRanges: Array<{ startOffset: number; endOffset: number }> = [];
 
-    for (const token of tokens) {
+    for (const [index, token] of tokens.entries()) {
         switch (token.kind) {
             case TokenKind.LeftBrace:
-                openingBraces.push({ offset: token.offset, length: token.length });
+                openingBraces.push({ offset: token.offset, length: token.length, parenthesisDepth: openParentheses.length });
                 break;
 
             case TokenKind.RightBrace:
@@ -60,13 +61,28 @@ export function parse(sourceText: string): ParseResult {
                     parseErrors.push({ offset: token.offset, length: token.length, message: "Unmatched }" });
                 } else {
                     const openingBrace = openingBraces.pop()!;
+                    openParentheses.length = openingBrace.parenthesisDepth;
 
-                    if (openingBraces.length === 0) {
-                        expressionRanges.push({
-                            startOffset: openingBrace.offset,
-                            endOffset: token.offset + token.length,
-                        });
-                    }
+                    expressionRanges.push({
+                        startOffset: openingBrace.offset,
+                        endOffset: token.offset + token.length,
+                    });
+                }
+                break;
+
+            case TokenKind.LeftParenthesis:
+                openParentheses.push(index);
+                break;
+
+            case TokenKind.RightParenthesis:
+                if (openParentheses.length > (openingBraces.at(-1)?.parenthesisDepth ?? 0)) {
+                    closingParentheses.set(openParentheses.pop()!, index);
+                }
+                break;
+
+            case TokenKind.Placeholder:
+                if (sourceText[token.offset + token.length - 1] !== "}") {
+                    parseErrors.push({ offset: token.offset, length: token.length, message: "Missing '}' for placeholder" });
                 }
                 break;
 
@@ -118,41 +134,19 @@ export function parse(sourceText: string): ParseResult {
                 }
 
                 const callStartOffset = identifierToken.offset;
-                let searchIndex = tokenIndex + 2;
-                let openParenthesesDepth = 1;
-                let closingParenthesisToken: Token | undefined;
-                let closingParenthesisIndex = -1;
-
-                while (searchIndex < tokens.length) {
-                    const currentToken = tokens[searchIndex];
-
-                    if (currentToken.kind === TokenKind.LeftParenthesis) {
-                        openParenthesesDepth++;
-                    } else if (currentToken.kind === TokenKind.RightParenthesis) {
-                        openParenthesesDepth--;
-
-                        if (openParenthesesDepth === 0) {
-                            closingParenthesisToken = currentToken;
-                            closingParenthesisIndex = searchIndex;
-                            break;
-                        }
-                    }
-
-                    searchIndex++;
-                }
-
-                if (!closingParenthesisToken) {
+                const closingParenthesisIndex = closingParentheses.get(tokenIndex + 1);
+                if (closingParenthesisIndex === undefined) {
                     parseErrors.push({
                         offset: callStartOffset,
                         length: identifierToken.length,
                         message: `Missing ')' for ${identifierToken.value}`,
                     });
-                    tokenIndex = searchIndex - 1;
                     break;
                 }
 
                 const argumentTokens = collectArgumentTokens(tokens, tokenIndex + 2, closingParenthesisIndex);
                 const parsedArguments = buildParsedArguments(argumentTokens, sourceText);
+                const closingParenthesisToken = tokens[closingParenthesisIndex];
                 const callEndOffset = closingParenthesisToken.offset + closingParenthesisToken.length;
                 const formatSuffix = parseFormatSuffix(tokens, closingParenthesisIndex + 1, sourceText);
 

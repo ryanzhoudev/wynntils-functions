@@ -44,11 +44,11 @@ export function DiagnosticsPanel({
                     Diagnostics
                 </CardTitle>
                 <CardDescription>
-                    Showing {Math.min(markers.length, 12)} of {markers.length} diagnostics.
+                    {markers.length} {markers.length === 1 ? "diagnostic" : "diagnostics"}
                 </CardDescription>
             </CardHeader>
-            <CardContent className="space-y-2">
-                {markers.slice(0, 12).map((marker, index) => (
+            <CardContent className="max-h-96 space-y-2 overflow-y-auto">
+                {markers.map((marker, index) => (
                     <button
                         key={`${marker.startLineNumber}-${marker.startColumn}-${index}`}
                         type="button"

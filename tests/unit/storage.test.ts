@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
     createDefaultWorkspace,
     IDE_STORAGE_KEY,
@@ -12,6 +12,11 @@ describe("IDE workspace storage", () => {
     beforeEach(() => {
         localStorage.clear();
         vi.stubGlobal("crypto", { randomUUID: () => "test-id" });
+    });
+
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        vi.restoreAllMocks();
     });
 
     it("creates a usable default workspace", () => {
@@ -27,6 +32,16 @@ describe("IDE workspace storage", () => {
         };
         saveWorkspaceToStorage(workspace);
         expect(loadWorkspaceFromStorage()).toEqual(workspace);
+    });
+
+    it("provides a starter file when the browser denies storage access", () => {
+        vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+            throw new DOMException("Storage access denied", "SecurityError");
+        });
+        expect(loadWorkspaceFromStorage()).toMatchObject({
+            activeFileId: "test-id",
+            files: [{ id: "test-id", name: "new-function.wynntils" }],
+        });
     });
 
     it("falls back safely for malformed or stale active-file data", () => {

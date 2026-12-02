@@ -49,7 +49,11 @@ A full site redeploy is not required (the app reads dynamically from the DB).
 - `/` – redesigned docs UI
 - `/old` – classic docs UI
 - `/ide` – Monaco IDE with a browser-local LSP worker
+- `/guild-color` – compare a proposed color with existing guild colors and find alternatives
+- `/guild-color/map` – explore guild colors and available colors at a selected lightness
 - `/api/functions` – dynamic function catalog API from Postgres/Prisma
+- `/api/guild-colors` – guild colors from Athena
+- `/api/guild-color-stats` – guild activity from Wynncraft, including territories and season ratings
 
 ### IDE/LSP architecture
 
@@ -115,11 +119,20 @@ pnpm test:coverage
 pnpm test:e2e
 ```
 
+Pass files or directories to Prettier to check or apply the project's formatting.
+
+```bash
+pnpm format:check lib/guild-colors.ts
+pnpm format lib/guild-colors.ts
+```
+
 Coverage produces text, HTML, LCOV, and JSON reports without percentage gates. Playwright keeps screenshots, video, traces, and its HTML report when a test fails.
 
 ### Continuous integration
 
-`.github/workflows/ci.yml` runs for pull requests, pushes to `main`, and manual dispatch. It pins pnpm 10.30.1, caches pnpm dependencies, builds once, fetches the live catalog once, and reuses those exact artifacts for parallel Chromium, Firefox, and WebKit jobs. The final `CI` job is the single aggregate status intended for branch protection; configure GitHub to require `CI` before merging.
+`.github/workflows/ci.yml` runs on pull requests, on pushes to branches other than `main`, and on manual dispatch. Pushing to a branch in this repository that already has an open pull request triggers both a push run and a pull request run.
+
+Each run uses the pnpm version from `package.json`, caches dependencies, builds the app once, and fetches the live catalog once. The Chromium, Firefox, and WebKit jobs reuse those artifacts. The final `CI` job combines the results into a single check that branch protection can require before merging.
 
 ### Hosting notes
 

@@ -18,6 +18,14 @@ test("real worker publishes exact semantic diagnostics and marker locations", as
     await expect(page.getByText("Line 1, Col 23")).toBeVisible();
 });
 
+test("compile shows the source location and reason for circular variables", async ({ page }) => {
+    await openIde(page, "// compiled source\nlet a = @{a};\n@{a}");
+    await page.getByRole("button", { name: "Compile", exact: true }).click();
+    await expect(page.getByRole("list", { name: "Compile errors" })).toContainText(
+        "Line 2, Col 1 · Circular variable reference involving 'a'",
+    );
+});
+
 test("switch bracket pairs and the multiline regression corpus are valid", async ({ page }) => {
     await openIde(page, `${validRegressionCorpus}\n\n{accessory_durability("Invalid")}`);
 
@@ -55,10 +63,13 @@ test("context, compile output, files, and persistence work end to end", async ({
         '{accessory_durability("Ring_1")}',
     );
 
-    await page.getByRole("button", { name: "Create file from output" }).click();
-    const fileSelect = page.locator("select");
+    const fileSelect = page.getByRole("combobox", { name: "Active file" });
+    await fileSelect.focus();
+    // Activate the action without first moving focus away from the file selector.
+    await page.getByRole("button", { name: "Create file from output" }).dispatchEvent("click");
+    await expect(fileSelect).toBeFocused();
     await expect(fileSelect.locator("option:checked")).toHaveText("e2e-compiled.wynntils");
-    await expect(fileSelect).toHaveCSS("animation-name", "ide-file-select-flash");
+    await expect(fileSelect.locator("..").locator("span[aria-hidden]")).toHaveCSS("animation-name", "ide-file-select-flash");
 
     page.once("dialog", (dialog) => dialog.accept("second"));
     await page.getByRole("button", { name: "New", exact: true }).click();

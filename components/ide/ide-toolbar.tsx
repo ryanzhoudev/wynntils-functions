@@ -60,22 +60,27 @@ export function IdeToolbar({
 }) {
     return (
         <div className="flex flex-wrap items-center gap-2">
-            <select
-                key={fileSelectFlashKey}
-                value={activeFileId ?? ""}
-                onChange={(event) => onSelectFile(event.target.value)}
-                className={`h-9 min-w-72 rounded-md border border-input bg-background px-2 text-sm ${
-                    fileSelectFlashKey > 0
-                        ? "animate-[ide-file-select-flash_900ms_ease-out] motion-reduce:animate-none"
-                        : ""
-                }`}
-            >
-                {workspace.files.map((file) => (
-                    <option key={file.id} value={file.id}>
-                        {file.name}
-                    </option>
-                ))}
-            </select>
+            <div className="relative">
+                <select
+                    aria-label="Active file"
+                    value={activeFileId ?? ""}
+                    onChange={(event) => onSelectFile(event.target.value)}
+                    className="block h-9 min-w-72 rounded-md border border-input bg-background px-2 text-sm"
+                >
+                    {workspace.files.map((file) => (
+                        <option key={file.id} value={file.id}>
+                            {file.name}
+                        </option>
+                    ))}
+                </select>
+                {fileSelectFlashKey > 0 && (
+                    <span
+                        key={fileSelectFlashKey}
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 rounded-md border border-transparent motion-safe:animate-[ide-file-select-flash_900ms_ease-out]"
+                    />
+                )}
+            </div>
 
             <Button variant="secondary" onClick={onCreate}>
                 <FilePlus2 className="size-4" /> New

@@ -81,20 +81,20 @@ export function normalizeArgumentType(typeName: string | null | undefined) {
 function inferListElementType(argument: FunctionArgumentMetadata) {
     const hint = `${argument.name} ${argument.description ?? ""}`.toLowerCase();
 
-    if (/\bnumber|integer|double|amount|value|values\b/.test(hint)) {
+    if (/\b(?:numbers?|integers?|doubles?|amounts?)\b/.test(hint)) {
         return "Number";
     }
 
-    if (/\bboolean|true|false\b/.test(hint)) {
+    if (/\b(?:booleans?|true|false)\b/.test(hint)) {
         return "Boolean";
     }
 
-    if (/\bstring|text|message|label|name\b/.test(hint)) {
-        return "String";
+    if (/\bstyled\s*texts?\b/.test(hint)) {
+        return "StyledText";
     }
 
-    if (/\bstyled\b/.test(hint)) {
-        return "StyledText";
+    if (/\b(?:strings?|texts?|messages?|labels?|names?)\b/.test(hint)) {
+        return "String";
     }
 
     return undefined;

@@ -168,9 +168,15 @@ function isWynntilsExpressionCompletionContext(prefix: string) {
         }
 
         if ((character === "@" || character === "$") && prefix[index + 1] === "{") {
-            index = prefix.indexOf("}", index + 2);
-            if (index === -1) {
+            index += 2;
+            while (index < prefix.length && /\w/.test(prefix[index])) {
+                index++;
+            }
+            if (index === prefix.length) {
                 return false;
+            }
+            if (prefix[index] !== "}") {
+                index--;
             }
             continue;
         }
@@ -413,11 +419,12 @@ export function registerWynntilsProviders(monaco: MonacoApi, lspClient: Wynntils
 
             return colors;
         },
-        provideColorPresentations: (_model: MonacoEditor.ITextModel, colorInfo: MonacoLanguages.IColorInformation) => {
+        provideColorPresentations: (model: MonacoEditor.ITextModel, colorInfo: MonacoLanguages.IColorInformation) => {
             const { red, green, blue, alpha } = colorInfo.color;
-            const label = `#${toHexByte(red)}${toHexByte(green)}${toHexByte(blue)}${
-                alpha < 1 ? toHexByte(alpha) : ""
-            }`;
+            const original = model.getValueInRange(colorInfo.range);
+            const prefix = original.startsWith("&#") ? "&#" : "#";
+            const includeAlpha = alpha < 1 || original.length === prefix.length + 8;
+            const label = `${prefix}${toHexByte(red)}${toHexByte(green)}${toHexByte(blue)}${includeAlpha ? toHexByte(alpha) : ""}`;
 
             return [{ label }];
         },

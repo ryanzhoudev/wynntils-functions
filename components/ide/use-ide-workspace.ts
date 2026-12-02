@@ -1,36 +1,47 @@
 "use client";
 
-import { type ChangeEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { loadWorkspaceFromStorage, saveWorkspaceToStorage } from "@/lib/ide/storage";
 import type { IdeFile, IdeWorkspace } from "@/lib/ide/types";
 import { createIdeFile, sanitizeIdeFileName } from "@/lib/ide/workspace";
 
 const WORKSPACE_SAVE_DEBOUNCE_MS = 250;
+const INITIAL_WORKSPACE: IdeWorkspace = { files: [], activeFileId: "" };
+const getServerWorkspace = () => INITIAL_WORKSPACE;
+// Edits already trigger a render through React state.
+const subscribe = () => () => {};
 
 export function useIdeWorkspace(onBeforeDelete: (file: IdeFile) => void) {
-    const [workspace, setWorkspace] = useState<IdeWorkspace>(() => loadWorkspaceFromStorage());
-    const saveDebounceRef = useRef<number | null>(null);
+    const [localWorkspace, setWorkspace] = useState(() =>
+        typeof window === "undefined" ? INITIAL_WORKSPACE : loadWorkspaceFromStorage(),
+    );
+    const workspace = useSyncExternalStore(subscribe, () => localWorkspace, getServerWorkspace);
+    const pendingSave = useRef<IdeWorkspace | null>(null);
     const activeFile = useMemo(
         () => workspace.files.find((file) => file.id === workspace.activeFileId) ?? workspace.files[0] ?? null,
         [workspace.activeFileId, workspace.files],
     );
 
-    useEffect(() => {
-        if (saveDebounceRef.current) {
-            window.clearTimeout(saveDebounceRef.current);
+    const flushSave = useCallback(() => {
+        if (pendingSave.current) {
+            saveWorkspaceToStorage(pendingSave.current);
+            pendingSave.current = null;
         }
+    }, []);
 
-        saveDebounceRef.current = window.setTimeout(
-            () => saveWorkspaceToStorage(workspace),
-            WORKSPACE_SAVE_DEBOUNCE_MS,
-        );
+    useEffect(() => {
+        pendingSave.current = localWorkspace;
+        const timeout = window.setTimeout(flushSave, WORKSPACE_SAVE_DEBOUNCE_MS);
+        return () => window.clearTimeout(timeout);
+    }, [localWorkspace, flushSave]);
 
+    useEffect(() => {
+        window.addEventListener("pagehide", flushSave);
         return () => {
-            if (saveDebounceRef.current) {
-                window.clearTimeout(saveDebounceRef.current);
-            }
+            window.removeEventListener("pagehide", flushSave);
+            flushSave();
         };
-    }, [workspace]);
+    }, [flushSave]);
 
     function addFile(name: string, content: string) {
         const nextFile = createIdeFile(sanitizeIdeFileName(name), content);

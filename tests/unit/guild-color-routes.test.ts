@@ -57,6 +57,25 @@ describe("GET /api/guild-colors", () => {
             error: "Guild color data is temporarily unavailable. No verdict was calculated.",
         });
     });
+
+    it("fails closed when the Athena request times out", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        vi.spyOn(AbortSignal, "timeout").mockReturnValue(
+            AbortSignal.abort(new DOMException("Timed out", "TimeoutError")),
+        );
+        vi.stubGlobal(
+            "fetch",
+            vi.fn<typeof fetch>(async (_url, options) => {
+                options?.signal?.throwIfAborted();
+                return Response.json(athenaData);
+            }),
+        );
+
+        const response = await getColors();
+
+        expect(response.status).toBe(502);
+        expect(response.headers.get("cache-control")).toBe("no-store");
+    });
 });
 
 function mockStatsSources(overrides: Record<string, Response> = {}) {
@@ -90,6 +109,10 @@ describe("GET /api/guild-color-stats", () => {
         const response = await getStats();
 
         expect(response.status).toBe(200);
+        expect(fetch).toHaveBeenCalledTimes(6);
+        for (const [, options] of vi.mocked(fetch).mock.calls) {
+            expect(options?.signal).toBeInstanceOf(AbortSignal);
+        }
         expect(response.headers.get("cache-control")).toContain("s-maxage=60,");
         expect(await response.json()).toMatchObject({
             guilds: [

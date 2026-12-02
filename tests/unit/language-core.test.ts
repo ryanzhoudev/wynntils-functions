@@ -70,6 +70,18 @@ describe("lexer and parser", () => {
         const call = parse("{value:wat}").calls[0];
         expect(call.formatSuffix).toMatchObject({ isValid: false, text: ":wat" });
     });
+
+    it("recovers following calls from missing delimiters", () => {
+        const source = "{unfinished(}\n{use(@{partial; inner())}\n{health}";
+        const result = parse(source);
+        expect(result.errors).toEqual(expect.arrayContaining([
+            expect.objectContaining({ offset: source.indexOf("unfinished"), message: "Missing ')' for unfinished" }),
+            expect.objectContaining({ offset: source.indexOf("@"), message: "Missing '}' for placeholder" }),
+        ]));
+        expect(result.calls.map((call) => call.name)).toEqual(["use", "inner", "health"]);
+        expect(result.calls[0].arguments.map((argument) => argument.text)).toEqual(["@{partial", "inner()"]);
+        expect(parse("{unfinished(\n{health}").calls.map((call) => call.name)).toContain("health");
+    });
 });
 
 describe("document and call context", () => {
@@ -92,6 +104,18 @@ describe("document and call context", () => {
         ]);
         expect(findCallContext(source, source.length)?.functionName).toBe("inner");
     });
+
+    it("keeps grouping parentheses from closing calls and discards incomplete calls at a closing brace", () => {
+        const source = "{unfinished(} {outer  ((1); inner (2); ";
+        expect(findCallContextStack(source, source.length)).toEqual([{
+            functionName: "outer",
+            activeParameter: 2,
+            openParenthesisOffset: source.indexOf("(("),
+            argumentStartOffset: source.lastIndexOf(";") + 1,
+        }]);
+        expect(findCallContextStack(source, source.indexOf("inner") + 2).map((call) => call.functionName))
+            .toEqual(["outer", "inner"]);
+    });
 });
 
 describe("catalog, argument resolution, and type inference", () => {
@@ -113,7 +137,26 @@ describe("catalog, argument resolution, and type inference", () => {
         expect(listSlot).toMatchObject({ index: 2, isListRest: true });
         expect(canOmitArgument(listSlot.argument)).toBe(true);
         expect(formatArgumentLabel(listSlot.argument)).toBe("cases: List...");
-        expect(resolveCompletionType(listSlot.argument)).toBe("Number");
+        expect(resolveCompletionType(listSlot.argument)).toBeUndefined();
+    });
+
+    it.each([
+        ["Numbers to add", "Number"],
+        ["Booleans to combine", "Boolean"],
+        ["Strings to join", "String"],
+        ["StyledText values", "StyledText"],
+        ["paramount context rename", undefined],
+    ])("uses whole words for list completion hints in %s", (description, expected) => {
+        const sample = catalog.findByName("switch_case")!.arguments[2];
+        expect(resolveCompletionType({ ...sample, name: "values", description })).toBe(expected);
+    });
+
+    it("infers the conditional return type through an alias", () => {
+        const conditional = catalog.findByName("if")!;
+        const aliasCatalog = new FunctionsCatalog([{ ...conditional, aliases: ["choose"] }]);
+        const { calls } = parse("{outer(choose(true; 1; 2))}");
+        const lookup = new Map(calls.map((call) => [call.startOffset, call]));
+        expect(inferArgumentType(calls[0].arguments[0], lookup, aliasCatalog)).toBe("Integer");
     });
 
     it("infers literals and nested function return types", () => {

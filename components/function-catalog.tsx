@@ -430,16 +430,8 @@ export default function FunctionCatalog() {
                         </div>
 
                         <div className="space-y-1 text-xs text-muted-foreground">
-                            {cacheSavedAt ? (
-                                <p
-                                    className={
-                                        data?.harvestedAt != null && data.harvestedAt > cacheSavedAt
-                                            ? "text-red-500"
-                                            : ""
-                                    }
-                                >
-                                    Cached locally: {formatDateTime(cacheSavedAt)}
-                                </p>
+                            {cacheSavedAt != null ? (
+                                <p>Cached locally: {formatDateTime(cacheSavedAt)}</p>
                             ) : null}
                             <p>
                                 Refresh budget:{" "}

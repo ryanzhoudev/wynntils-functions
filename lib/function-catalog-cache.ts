@@ -106,9 +106,12 @@ function writeRefreshAttempts(attempts: number[]) {
 
 function activeRefreshAttempts(now: number) {
     const attempts = readRefreshAttempts();
-    const active = attempts.filter((timestamp) => now - timestamp < REFRESH_RATE_LIMIT_WINDOW_MS);
+    const cutoff = now - REFRESH_RATE_LIMIT_WINDOW_MS;
+    const active = attempts
+        .filter((timestamp) => timestamp > cutoff && timestamp <= now)
+        .sort((first, second) => first - second);
 
-    if (active.length !== attempts.length) {
+    if (active.length !== attempts.length || active.some((timestamp, index) => timestamp !== attempts[index])) {
         writeRefreshAttempts(active);
     }
 
@@ -130,6 +133,8 @@ function statusForAttempts(attempts: number[]): RefreshRateLimitStatus {
 export function getRefreshRateLimitStatus(now = Date.now()) {
     return statusForAttempts(activeRefreshAttempts(now));
 }
+
+export const INITIAL_REFRESH_RATE_LIMIT = statusForAttempts([]);
 
 export function reserveRefreshAttempt(now = Date.now()) {
     const attempts = activeRefreshAttempts(now);
