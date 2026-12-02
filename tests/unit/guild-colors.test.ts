@@ -1,6 +1,7 @@
 import {
     analyzeGuildColor,
     createGuildColorPalette,
+    evaluateGuildColor,
     filterGuildColorsByActivity,
     findGuildColorsByIdentity,
     findDirectionalColorSuggestions,
@@ -265,6 +266,17 @@ describe("Wynntils Bot-compatible guild color analysis", () => {
         });
         expect(analysis.conflictingGroups[0].guilds.map((guild) => guild.name)).toEqual(["Red One", "Red Two"]);
         expect(palette.some((guild) => guild.color === "#C05F5F")).toBe(true);
+    });
+
+    it("keeps the first equidistant entry and treats the exact delta-E limit as unique", () => {
+        const colors = [
+            { color: "#FFFFFF", lab: { L: 0, a: -20, b: 0 }, guilds: [] },
+            { color: "#000000", lab: { L: 0, a: 20, b: 0 }, guilds: [] },
+        ];
+        const verdict = evaluateGuildColor("#000000", colors);
+        expect(verdict).toMatchObject({ closestIndex: 0, closestDistance: 20, uniqueEnough: true });
+        expect(analyzeGuildColor("#000000", colors)).toMatchObject({ ...verdict, conflictingGroups: [] });
+        expect(evaluateGuildColor("#000000", [{ lab: { L: 0, a: 19.99, b: 0 } }]).uniqueEnough).toBe(false);
     });
 
     it("preserves guild statistics through closest-color analysis", () => {

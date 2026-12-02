@@ -8,12 +8,10 @@ import { Label } from "@/components/ui/label";
 import GuildStatsLink from "@/components/guild-stats-link";
 import { loadGuildColorData } from "@/lib/guild-color-client";
 import {
-    createGuildColorMapGroups,
     GUILD_COLOR_MAP_DEFAULT_LIGHTNESS,
     GUILD_COLOR_MAP_PREVIEW_RESOLUTION,
     GUILD_COLOR_MAP_RESOLUTION,
     guildColorMapFullResolution,
-    type GuildColorMapGroup,
     type GuildColorMapPoint,
     type GuildColorMapRenderResponse,
     type GuildColorMapWorkerGroup,
@@ -28,6 +26,7 @@ import {
     filterGuildColorsByActivity,
     GUILD_ACTIVITY_RATING_THRESHOLD,
     type GuildColorApiResponse,
+    type GuildColorPaletteEntry,
     hexToRgb,
     MIN_GUILD_COLOR_DELTA_E,
     normalizeGuildColorHex,
@@ -113,7 +112,7 @@ function workerGroupsEqual(
     );
 }
 
-function guildGroupLabel(group: GuildColorMapGroup): string {
+function guildGroupLabel(group: GuildColorPaletteEntry): string {
     if (group.guilds.length === 1) {
         const guild = group.guilds[0];
         return `${guild.name} [${guild.prefix.toUpperCase()}]`;
@@ -179,10 +178,7 @@ export default function GuildColorMap({ initialColor, initialIgnoreLowActivity }
         guildData && ignoreLowActivity && statsStatus === "ready"
             ? guildData.guilds.length - effectiveGuilds.length
             : 0;
-    const groups = useMemo(
-        () => createGuildColorMapGroups(createGuildColorPalette(effectiveGuilds)),
-        [effectiveGuilds],
-    );
+    const groups = useMemo(() => createGuildColorPalette(effectiveGuilds), [effectiveGuilds]);
     const nextWorkerGroups = useMemo(
         () => groups.map(({ color, lab }) => ({ color, lab })),
         [groups],
@@ -416,9 +412,7 @@ export default function GuildColorMap({ initialColor, initialIgnoreLowActivity }
             return;
         }
 
-        const pixels = new Uint8ClampedArray(renderedMap.pixels.length);
-        pixels.set(renderedMap.pixels);
-        context.putImageData(new ImageData(pixels, renderedMap.width, renderedMap.height), 0, 0);
+        context.putImageData(new ImageData(renderedMap.pixels, renderedMap.width, renderedMap.height), 0, 0);
     }, [renderedMap]);
 
     function readMapPointerSample(clientX: number, clientY: number): MapHoverSample | null {

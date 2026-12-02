@@ -1,6 +1,4 @@
 import {
-    GuildColorPaletteEntry,
-    GuildColorRecord,
     labToRgb,
     Lab,
     rgbToLab,
@@ -19,12 +17,6 @@ export const GUILD_COLOR_MAP_LARGE_RESOLUTION = 1024;
 export const GUILD_COLOR_MAP_FLAG_IN_GAMUT = 1;
 export const GUILD_COLOR_MAP_FLAG_BRIGHT_ENOUGH = 2;
 export const GUILD_COLOR_MAP_FLAG_CLAIMED = 4;
-
-export interface GuildColorMapGroup {
-    color: string;
-    lab: Lab;
-    guilds: GuildColorRecord[];
-}
 
 export interface GuildColorMapWorkerGroup {
     color: string;
@@ -52,7 +44,7 @@ export interface GuildColorMapRenderResponse {
     lightness: number;
     width: number;
     height: number;
-    pixels: Uint8ClampedArray;
+    pixels: Uint8ClampedArray<ArrayBuffer>;
     statistics: {
         inGamut: number;
         allowed: number;
@@ -91,37 +83,6 @@ export function guildColorMapFullResolution(displayWidth: number, devicePixelRat
     }
 
     return GUILD_COLOR_MAP_RESOLUTION;
-}
-
-export function createGuildColorMapGroups(palette: GuildColorPaletteEntry[]): GuildColorMapGroup[] {
-    const grouped = new Map<string, GuildColorMapGroup>();
-
-    for (const guild of palette) {
-        const record: GuildColorRecord = {
-            name: guild.name,
-            prefix: guild.prefix,
-            color: guild.color,
-            stats: guild.stats,
-        };
-        const existing = grouped.get(guild.color);
-
-        if (existing) {
-            existing.guilds.push(record);
-        } else {
-            grouped.set(guild.color, {
-                color: guild.color,
-                lab: guild.lab,
-                guilds: [record],
-            });
-        }
-    }
-
-    return Array.from(grouped.values())
-        .map((group) => ({
-            ...group,
-            guilds: group.guilds.sort((first, second) => first.name.localeCompare(second.name)),
-        }))
-        .sort((first, second) => first.color.localeCompare(second.color));
 }
 
 export function mapPixelToLab(

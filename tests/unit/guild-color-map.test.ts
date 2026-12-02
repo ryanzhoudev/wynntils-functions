@@ -1,5 +1,4 @@
 import {
-    createGuildColorMapGroups,
     GUILD_COLOR_MAP_FLAG_CLAIMED,
     guildColorMapFullResolution,
     labToMapPosition,
@@ -48,13 +47,11 @@ describe("guild color map geometry", () => {
             currentSeasonRating: 12340,
             previousSeasonRating: 9000,
         };
-        const groups = createGuildColorMapGroups(
-            createGuildColorPalette([
-                { name: "Second", prefix: "TWO", color: "#FF0000", stats },
-                { name: "First", prefix: "ONE", color: "#FF0000" },
-                { name: "Blue", prefix: "BLU", color: "#0000FF" },
-            ]),
-        );
+        const groups = createGuildColorPalette([
+            { name: "Second", prefix: "TWO", color: "#f00", stats },
+            { name: "First", prefix: "ONE", color: "#FF0000" },
+            { name: "Blue", prefix: "BLU", color: "#0000FF" },
+        ]);
 
         expect(groups).toHaveLength(2);
         expect(groups.find((group) => group.color === "#FF0000")?.guilds.map((guild) => guild.name)).toEqual([
@@ -65,16 +62,15 @@ describe("guild color map geometry", () => {
     });
 
     it("evaluates sampled RGB colors against grouped map colors the same as picker hex colors", () => {
-        const palette = createGuildColorPalette([
+        const groups = createGuildColorPalette([
             { name: "Red", prefix: "RED", color: "#FF0000" },
             { name: "Blue", prefix: "BLU", color: "#0000FF" },
         ]);
-        const groups = createGuildColorMapGroups(palette);
         const redVerdict = evaluateGuildColor({ r: 255, g: 0, b: 0 }, groups);
 
         expect(groups[redVerdict.closestIndex].color).toBe("#FF0000");
         expect(redVerdict).toMatchObject({ allowed: false, uniqueEnough: false, closestDistance: 0 });
-        expect(evaluateGuildColor("#FF0000", palette)).toMatchObject({ allowed: redVerdict.allowed });
+        expect(evaluateGuildColor("#FF0000", groups)).toEqual(redVerdict);
         expect(evaluateGuildColor({ r: 255, g: 255, b: 255 }, groups)).toEqual(
             evaluateGuildColor("#FFFFFF", groups),
         );
@@ -86,9 +82,7 @@ describe("guild color map geometry", () => {
     });
 
     it("rasterizes the registered color into its nearest-guild claim region", () => {
-        const groups = createGuildColorMapGroups(
-            createGuildColorPalette([{ name: "Red", prefix: "RED", color: "#FF0000" }]),
-        );
+        const groups = createGuildColorPalette([{ name: "Red", prefix: "RED", color: "#FF0000" }]);
         const width = 128;
         const height = 128;
         const position = labToMapPosition(groups[0].lab, width, height);
