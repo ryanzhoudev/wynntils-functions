@@ -119,7 +119,9 @@ Coverage produces text, HTML, LCOV, and JSON reports without percentage gates. P
 
 ### Continuous integration
 
-`.github/workflows/ci.yml` runs for pull requests, pushes to `main`, and manual dispatch. It pins pnpm 10.30.1, caches pnpm dependencies, builds once, fetches the live catalog once, and reuses those exact artifacts for parallel Chromium, Firefox, and WebKit jobs. The final `CI` job is the single aggregate status intended for branch protection; configure GitHub to require `CI` before merging.
+`.github/workflows/ci.yml` runs on pull requests, on pushes to branches other than `main`, and on manual dispatch. Pushing to a branch in this repository that already has an open pull request triggers both a push run and a pull request run.
+
+Each run uses the pnpm version from `package.json`, caches dependencies, builds the app once, and fetches the live catalog once. The Chromium, Firefox, and WebKit jobs reuse those artifacts. The final `CI` job combines the results into a single check that branch protection can require before merging.
 
 ### Hosting notes
 
