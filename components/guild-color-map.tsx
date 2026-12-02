@@ -8,12 +8,10 @@ import { Label } from "@/components/ui/label";
 import GuildStatsLink from "@/components/guild-stats-link";
 import { loadGuildColorData } from "@/lib/guild-color-client";
 import {
-    createGuildColorMapGroups,
     GUILD_COLOR_MAP_DEFAULT_LIGHTNESS,
     GUILD_COLOR_MAP_PREVIEW_RESOLUTION,
     GUILD_COLOR_MAP_RESOLUTION,
     guildColorMapFullResolution,
-    type GuildColorMapGroup,
     type GuildColorMapPoint,
     type GuildColorMapRenderResponse,
     type GuildColorMapWorkerGroup,
@@ -28,6 +26,7 @@ import {
     filterGuildColorsByActivity,
     GUILD_ACTIVITY_RATING_THRESHOLD,
     type GuildColorApiResponse,
+    type GuildColorPaletteEntry,
     hexToRgb,
     MIN_GUILD_COLOR_DELTA_E,
     normalizeGuildColorHex,
@@ -40,6 +39,7 @@ import Link from "next/link";
 import {
     type FormEvent,
     type PointerEvent as ReactPointerEvent,
+    useCallback,
     useEffect,
     useMemo,
     useRef,
@@ -112,7 +112,7 @@ function workerGroupsEqual(
     );
 }
 
-function guildGroupLabel(group: GuildColorMapGroup): string {
+function guildGroupLabel(group: GuildColorPaletteEntry): string {
     if (group.guilds.length === 1) {
         const guild = group.guilds[0];
         return `${guild.name} [${guild.prefix.toUpperCase()}]`;
@@ -143,7 +143,8 @@ export default function GuildColorMap({ initialColor, initialIgnoreLowActivity }
     const latestRenderedRequestId = useRef(0);
     const lastInvalidatedRequestId = useRef(0);
     const [lightness, setLightness] = useState(initialLightness);
-    const [isAdjustingLightness, setIsAdjustingLightness] = useState(false);
+    const [lightnessPointerId, setLightnessPointerId] = useState<number | null>(null);
+    const isAdjustingLightness = lightnessPointerId !== null;
     const [fullRenderResolution, setFullRenderResolution] = useState(GUILD_COLOR_MAP_RESOLUTION);
     const [guildData, setGuildData] = useState<GuildColorApiResponse | null>(null);
     const [workerGroups, setWorkerGroups] = useState<GuildColorMapWorkerGroup[]>([]);
@@ -153,6 +154,7 @@ export default function GuildColorMap({ initialColor, initialIgnoreLowActivity }
     const [statsStatus, setStatsStatus] = useState<GuildColorStatsStatus>("loading");
     const [statsError, setStatsError] = useState<string | null>(null);
     const [renderError, setRenderError] = useState<string | null>(null);
+    const [workerAttempt, setWorkerAttempt] = useState(0);
     const [renderedMap, setRenderedMap] = useState<GuildColorMapRenderResponse | null>(null);
     const [hoverSample, setHoverSample] = useState<MapHoverSample | null>(null);
     const [jumpInput, setJumpInput] = useState(normalizedInitialColor ?? initialColor ?? "");
@@ -176,10 +178,7 @@ export default function GuildColorMap({ initialColor, initialIgnoreLowActivity }
         guildData && ignoreLowActivity && statsStatus === "ready"
             ? guildData.guilds.length - effectiveGuilds.length
             : 0;
-    const groups = useMemo(
-        () => createGuildColorMapGroups(createGuildColorPalette(effectiveGuilds)),
-        [effectiveGuilds],
-    );
+    const groups = useMemo(() => createGuildColorPalette(effectiveGuilds), [effectiveGuilds]);
     const nextWorkerGroups = useMemo(
         () => groups.map(({ color, lab }) => ({ color, lab })),
         [groups],
@@ -217,6 +216,23 @@ export default function GuildColorMap({ initialColor, initialIgnoreLowActivity }
         renderedMap && renderedMap.statistics.inGamut > 0
             ? (renderedMap.statistics.allowed / renderedMap.statistics.inGamut) * 100
             : null;
+
+    const stopAdjustingLightness = useCallback(({ pointerId }: { pointerId: number }) => {
+        setLightnessPointerId((activeId) => (activeId === pointerId ? null : activeId));
+    }, []);
+
+    useEffect(() => {
+        // WebKit's native thumb drag can stop moving if the input takes pointer capture.
+        const resetLightnessPointer = () => setLightnessPointerId(null);
+        window.addEventListener("pointerup", stopAdjustingLightness, true);
+        window.addEventListener("pointercancel", stopAdjustingLightness, true);
+        window.addEventListener("blur", resetLightnessPointer);
+        return () => {
+            window.removeEventListener("pointerup", stopAdjustingLightness, true);
+            window.removeEventListener("pointercancel", stopAdjustingLightness, true);
+            window.removeEventListener("blur", resetLightnessPointer);
+        };
+    }, [stopAdjustingLightness]);
 
     useEffect(() => {
         const mapContainer = mapContainerRef.current;
@@ -296,10 +312,39 @@ export default function GuildColorMap({ initialColor, initialIgnoreLowActivity }
     }, [nextWorkerGroups]);
 
     useEffect(() => {
-        const worker = new Worker(new URL("../lib/guild-color-map/worker.ts", import.meta.url), {
-            type: "module",
-        });
+        let worker: Worker;
+        try {
+            worker = new Worker(new URL("../lib/guild-color-map/worker.ts", import.meta.url), { type: "module" });
+        } catch (error) {
+            let cancelled = false;
+            queueMicrotask(() => {
+                if (!cancelled) {
+                    setRenderError(error instanceof Error ? error.message : "The color map worker could not start.");
+                }
+            });
+            return () => {
+                cancelled = true;
+            };
+        }
         workerRef.current = worker;
+
+        function stopWorker() {
+            if (workerRef.current !== worker) {
+                return;
+            }
+            workerRef.current = null;
+            worker.onmessage = null;
+            worker.onerror = null;
+            worker.onmessageerror = null;
+            worker.terminate();
+        }
+
+        function failWorker(message: string) {
+            stopWorker();
+            setRenderError(message);
+            setRenderedMap(null);
+            setHoverSample(null);
+        }
 
         worker.onmessage = (event: MessageEvent<GuildColorMapWorkerResponse>) => {
             const response = event.data;
@@ -327,15 +372,11 @@ export default function GuildColorMap({ initialColor, initialIgnoreLowActivity }
             setHoverSample(null);
         };
 
-        worker.onerror = (event) => {
-            setRenderError(event.message || "The color map worker failed.");
-        };
+        worker.onerror = (event) => failWorker(event.message || "The color map worker failed.");
+        worker.onmessageerror = () => failWorker("The color map worker returned an unreadable response.");
 
-        return () => {
-            workerRef.current = null;
-            worker.terminate();
-        };
-    }, []);
+        return stopWorker;
+    }, [workerAttempt]);
 
     useEffect(() => {
         if (!workerRef.current || !canRenderMap || !workerGroupsEqual(workerGroups, workerGroupsRef.current)) {
@@ -353,7 +394,7 @@ export default function GuildColorMap({ initialColor, initialIgnoreLowActivity }
             height: resolution,
             groups: workerGroups,
         });
-    }, [canRenderMap, fullRenderResolution, isAdjustingLightness, lightness, workerGroups]);
+    }, [canRenderMap, fullRenderResolution, isAdjustingLightness, lightness, workerGroups, workerAttempt]);
 
     useEffect(() => {
         const canvas = canvasRef.current;
@@ -371,9 +412,7 @@ export default function GuildColorMap({ initialColor, initialIgnoreLowActivity }
             return;
         }
 
-        const pixels = new Uint8ClampedArray(renderedMap.pixels.length);
-        pixels.set(renderedMap.pixels);
-        context.putImageData(new ImageData(pixels, renderedMap.width, renderedMap.height), 0, 0);
+        context.putImageData(new ImageData(renderedMap.pixels, renderedMap.width, renderedMap.height), 0, 0);
     }, [renderedMap]);
 
     function readMapPointerSample(clientX: number, clientY: number): MapHoverSample | null {
@@ -474,6 +513,13 @@ export default function GuildColorMap({ initialColor, initialIgnoreLowActivity }
         setHoverSample(null);
         setJumpError(null);
         replaceTargetQuery(null);
+    }
+
+    function retryRender() {
+        setRenderError(null);
+        setRenderedMap(null);
+        setHoverSample(null);
+        setWorkerAttempt((attempt) => attempt + 1);
     }
 
     function toggleActivityFilter() {
@@ -584,10 +630,12 @@ export default function GuildColorMap({ initialColor, initialIgnoreLowActivity }
                                 step="0.1"
                                 value={lightness}
                                 onChange={(event) => changeLightness(Number(event.currentTarget.value))}
-                                onPointerDown={() => setIsAdjustingLightness(true)}
-                                onPointerUp={() => setIsAdjustingLightness(false)}
-                                onPointerCancel={() => setIsAdjustingLightness(false)}
-                                onLostPointerCapture={() => setIsAdjustingLightness(false)}
+                                onPointerDown={({ button, isPrimary, pointerId }) => {
+                                    if (isPrimary && button === 0) {
+                                        setLightnessPointerId((activeId) => activeId ?? pointerId);
+                                    }
+                                }}
+                                onLostPointerCapture={stopAdjustingLightness}
                                 className="h-2 w-full cursor-pointer accent-primary"
                             />
                             <output htmlFor="map-lightness" className="w-20 font-mono text-sm font-semibold">
@@ -698,12 +746,26 @@ export default function GuildColorMap({ initialColor, initialIgnoreLowActivity }
                                 </div>
                             ) : !renderedMap || renderError ? (
                                 <div className="absolute inset-0 grid place-items-center bg-background/85 p-6 text-center">
-                                    <p className="text-sm text-muted-foreground">
-                                        {renderError ??
-                                            (activityFilterPending
-                                                ? "Waiting for activity statistics before building the map…"
-                                                : "Building the color-space view…")}
-                                    </p>
+                                    <div>
+                                        <p className="text-sm text-muted-foreground">
+                                            {renderError ??
+                                                (activityFilterPending
+                                                    ? "Waiting for activity statistics before building the map…"
+                                                    : "Building the color-space view…")}
+                                        </p>
+                                        {renderError && (
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                variant="outline"
+                                                className="mt-4"
+                                                onClick={retryRender}
+                                            >
+                                                <RefreshCw className="size-4" aria-hidden="true" />
+                                                Retry map
+                                            </Button>
+                                        )}
+                                    </div>
                                 </div>
                             ) : null}
                         </div>

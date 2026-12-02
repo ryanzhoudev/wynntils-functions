@@ -14,6 +14,7 @@ function clamp(value: number): number {
 
 export default function InlineColorPicker({ value, onChange }: InlineColorPickerProps) {
     const planeRef = useRef<HTMLDivElement>(null);
+    const activePointerId = useRef<number | null>(null);
     const rgb = hexToRgb(value) ?? { r: 255, g: 255, b: 255 };
     const hsv = rgbToHsv(rgb);
     const [grayHue, setGrayHue] = useState(hsv.h);
@@ -59,6 +60,12 @@ export default function InlineColorPicker({ value, onChange }: InlineColorPicker
         emitColor(clamp(saturation), clamp(brightness));
     }
 
+    function stopDragging(event: PointerEvent<HTMLDivElement>) {
+        if (activePointerId.current === event.pointerId) {
+            activePointerId.current = null;
+        }
+    }
+
     return (
         <div className="space-y-3">
             <div
@@ -77,14 +84,21 @@ export default function InlineColorPicker({ value, onChange }: InlineColorPicker
                         "linear-gradient(to top, rgb(0 0 0), transparent), linear-gradient(to right, rgb(255 255 255), transparent)",
                 }}
                 onPointerDown={(event) => {
+                    if (!event.isPrimary || event.button !== 0 || activePointerId.current !== null) {
+                        return;
+                    }
+                    activePointerId.current = event.pointerId;
                     event.currentTarget.setPointerCapture(event.pointerId);
                     updateFromPointer(event);
                 }}
                 onPointerMove={(event) => {
-                    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                    if (activePointerId.current === event.pointerId) {
                         updateFromPointer(event);
                     }
                 }}
+                onPointerUp={stopDragging}
+                onPointerCancel={stopDragging}
+                onLostPointerCapture={stopDragging}
                 onKeyDown={handlePlaneKeyDown}
             >
                 <span
