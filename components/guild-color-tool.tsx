@@ -16,6 +16,7 @@ import {
     findGuildColorsByIdentity,
     findDirectionalColorSuggestions,
     GUILD_COLOR_DIRECTIONS,
+    guildStatsUrl,
     type GuildColorGroup,
     type GuildColorRecord,
     MIN_GUILD_COLOR_BRIGHTNESS,
@@ -29,6 +30,7 @@ import {
     Check,
     CheckCircle2,
     Copy,
+    ExternalLink,
     Filter,
     Map as MapIcon,
     Palette,
@@ -326,6 +328,7 @@ export default function GuildColorTool({
     }
 
     const chosenPreviewColor = normalizedColor ?? "#000000";
+    const previewTag = normalizePreviewTag(prefix);
 
     return (
         <div className="min-h-screen bg-background text-foreground">
@@ -581,9 +584,20 @@ export default function GuildColorTool({
                             <Card>
                                 <CardHeader>
                                     <CardTitle as="h3">Chosen color</CardTitle>
-                                    <code className="text-sm text-muted-foreground">
-                                        {normalizedColor ?? "Invalid color"}
-                                    </code>
+                                    <p className="flex flex-wrap items-center gap-1 text-sm text-muted-foreground">
+                                        <a
+                                            href={`${guildStatsUrl(previewTag)}?prefix=true`}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="inline-flex items-center gap-1 rounded-sm text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                        >
+                                            [{previewTag}]
+                                            <ExternalLink className="size-3 shrink-0" aria-hidden="true" />
+                                            <span className="sr-only">(opens in a new tab)</span>
+                                        </a>
+                                        <span aria-hidden="true">·</span>
+                                        <code>{normalizedColor ?? "Invalid color"}</code>
+                                    </p>
                                 </CardHeader>
                                 <CardContent>
                                     <TerritoryPreview
